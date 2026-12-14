@@ -412,7 +412,7 @@ prepare_partition_plan() {
     extended_count=$(awk -F: '$1 ~ /^[0-9]+$/ && tolower($5) == "extended" {n++} END {print n+0}' <<<"$table")
     (( extended_count == 1 )) ||
       die "The MBR logical partition layout does not contain exactly one extended partition."
-    extended_line=$(awk -F: -v s="$TARGET_START" -v e="$BOOT_END" '
+    extended_line=$(awk -F: -v s="$TARGET_START" -v e="$TARGET_END" '
       $1 ~ /^[0-9]+$/ && tolower($5) == "extended" {
         a=$2; b=$3; sub(/s$/, "", a); sub(/s$/, "", b);
         if (a <= s && b >= e) print a ":" b
