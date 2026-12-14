@@ -1111,6 +1111,42 @@ if bootloader == "GRUB":
 
     phases.finalize_limine_boot = finalize_limine_for_grub
 
+# Omarchy 4.6.0 queues Xbox-controller packages for the final hardware-package flush.
+# They are optional; if either half of the signed prebuilt pair is absent from
+# this ISO's configured sync repositories, don't let that optional feature abort
+# the whole system configuration. Keep the official helper and all other queued
+# packages unchanged.
+_original_run_system_finalizer = phases.run_system_finalizer
+
+def _run_system_finalizer_with_optional_xpadneo_guard(ctx):
+    helper = ctx.target / "usr/share/omarchy/install/helpers/flush-packages.sh"
+    if helper.is_file():
+        source = helper.read_text()
+        guard_marker = "# MBR installer: optional Xbox package availability guard"
+        if guard_marker not in source:
+            guard = r"""# MBR installer: optional Xbox package availability guard
+if [[ -n ${OMARCHY_PKG_QUEUE_FILE:-} && -s $OMARCHY_PKG_QUEUE_FILE ]]; then
+  if ! pacman -Si linux-omarchy-xpadneo >/dev/null 2>&1 ||
+     ! pacman -Si xpadneo >/dev/null 2>&1; then
+    filtered_queue="${OMARCHY_PKG_QUEUE_FILE}.mbr-filter.$$"
+    if ! awk '$0 != "linux-omarchy-xpadneo" && $0 != "xpadneo"' "$OMARCHY_PKG_QUEUE_FILE" >"$filtered_queue"; then
+      rm -f "$filtered_queue"
+      echo "ERROR: Could not filter unavailable optional Xbox-controller packages." >&2
+      exit 1
+    fi
+    if ! cmp -s "$filtered_queue" "$OMARCHY_PKG_QUEUE_FILE"; then
+      echo "WARNING: Xbox-controller support skipped: linux-omarchy-xpadneo and/or xpadneo is unavailable in this ISO's configured repositories." >&2
+      cat "$filtered_queue" >"$OMARCHY_PKG_QUEUE_FILE"
+    fi
+    rm -f "$filtered_queue"
+  fi
+fi
+"""
+            helper.write_text(guard + "\n" + source)
+    return _original_run_system_finalizer(ctx)
+
+phases.run_system_finalizer = _run_system_finalizer_with_optional_xpadneo_guard
+
 import orchestrator.main as installer_main
 
 result = installer_main.main()
@@ -2665,6 +2701,42 @@ if bootloader == "GRUB":
             subprocess.run = real_run
 
     phases.finalize_limine_boot = finalize_limine_for_grub
+
+# Omarchy 4.6.0 queues Xbox-controller packages for the final hardware-package flush.
+# They are optional; if either half of the signed prebuilt pair is absent from
+# this ISO's configured sync repositories, don't let that optional feature abort
+# the whole system configuration. Keep the official helper and all other queued
+# packages unchanged.
+_original_run_system_finalizer = phases.run_system_finalizer
+
+def _run_system_finalizer_with_optional_xpadneo_guard(ctx):
+    helper = ctx.target / "usr/share/omarchy/install/helpers/flush-packages.sh"
+    if helper.is_file():
+        source = helper.read_text()
+        guard_marker = "# MBR installer: optional Xbox package availability guard"
+        if guard_marker not in source:
+            guard = r"""# MBR installer: optional Xbox package availability guard
+if [[ -n ${OMARCHY_PKG_QUEUE_FILE:-} && -s $OMARCHY_PKG_QUEUE_FILE ]]; then
+  if ! pacman -Si linux-omarchy-xpadneo >/dev/null 2>&1 ||
+     ! pacman -Si xpadneo >/dev/null 2>&1; then
+    filtered_queue="${OMARCHY_PKG_QUEUE_FILE}.mbr-filter.$$"
+    if ! awk '$0 != "linux-omarchy-xpadneo" && $0 != "xpadneo"' "$OMARCHY_PKG_QUEUE_FILE" >"$filtered_queue"; then
+      rm -f "$filtered_queue"
+      echo "ERROR: Could not filter unavailable optional Xbox-controller packages." >&2
+      exit 1
+    fi
+    if ! cmp -s "$filtered_queue" "$OMARCHY_PKG_QUEUE_FILE"; then
+      echo "WARNING: Xbox-controller support skipped: linux-omarchy-xpadneo and/or xpadneo is unavailable in this ISO's configured repositories." >&2
+      cat "$filtered_queue" >"$OMARCHY_PKG_QUEUE_FILE"
+    fi
+    rm -f "$filtered_queue"
+  fi
+fi
+"""
+            helper.write_text(guard + "\n" + source)
+    return _original_run_system_finalizer(ctx)
+
+phases.run_system_finalizer = _run_system_finalizer_with_optional_xpadneo_guard
 
 import orchestrator.main as installer_main
 
