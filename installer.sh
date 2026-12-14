@@ -56,48 +56,61 @@ STAGES=("Startup checks" "ISO presence" "Boot mode" "Block-device inventory" "Pa
 STAGE_STATE=("WAIT" "WAIT" "WAIT" "WAIT" "WAIT")
 STAGE_NOTE=("Not started" "Not started" "Not started" "Not started" "Not started")
 
+# ANSI palette
+RED=$'\033[31m'
+GREEN=$'\033[32m'
+WHITE=$'\033[37m'
+RESET=$'\033[0m'
+
 repeat_char() {
   local char=$1 count=$2
   printf -v REPEAT '%*s' "$count" ''
-  REPEAT=${REPEAT// /$char}
+  REPEAT=\${REPEAT// /$char}
   printf '%s' "$REPEAT"
 }
 
-fit_line() {
-  local value=$1
-  if (("${#value}" > INNER_W)); then
-    value="${value:0:$((INNER_W - 3))}..."
+# Every content row is padded to the exact inner width and receives the
+# same left margin, keeping both vertical frame edges aligned.
+frame_line() {
+  local color=$1 value=$2
+  if (("\${#value}" > INNER_W)); then
+    value="\${value:0:$((INNER_W - 3))}..."
   fi
-  printf '│ %-*s │\n' "$INNER_W" "$value"
+  printf '%s%s│%s %s%-*s%s %s│%s\n' \
+    "$pad" "$RED" "$RESET" "$color" "$INNER_W" "$value" "$RESET" "$RED" "$RESET"
+}
+
+frame_rule() {
+  printf '%s%s├%s┤%s\n' "$pad" "$RED" "$(repeat_char '─' "$BOX_W")" "$RESET"
 }
 
 render() {
   $TTY_OK || return 0
-  local i left pad title line
+  local i left line
   printf '\033[H\033[2J'
   left=$(((TERM_COLS - BOX_W) / 2))
   pad=$(printf '%*s' "$left" '')
-  title="$APP_NAME"
-  printf '%s┌%s┐\n' "$pad" "$(repeat_char '─' "$BOX_W")"
-  printf '%s│ %-*s │\n' "$pad" "$INNER_W" "$title"
-  printf '%s├%s┤\n' "$pad" "$(repeat_char '─' "$BOX_W")"
-  printf '%s│ %-*s │\n' "$pad" "$INNER_W" "SYSTEM OVERVIEW"
-  fit_line "ISO       $ISO"
-  fit_line "Boot mode $BOOT_MODE"
-  fit_line "Target    Not selected"
-  printf '%s├%s┤\n' "$pad" "$(repeat_char '─' "$BOX_W")"
-  printf '%s│ %-*s │\n' "$pad" "$INNER_W" "INSTALLATION STAGES"
-  for i in "${!STAGES[@]}"; do
-    printf '%s│ %-*s │\n' "$pad" "$INNER_W" "[${STAGE_STATE[i]}] ${STAGES[i]}"
-    printf '%s│ %-*s │\n' "$pad" "$INNER_W" "       ${STAGE_NOTE[i]}"
+
+  printf '%s%s┌%s┐%s\n' "$pad" "$RED" "$(repeat_char '─' "$BOX_W")" "$RESET"
+  frame_line "$GREEN" "$APP_NAME"
+  frame_rule
+  frame_line "$GREEN" "SYSTEM OVERVIEW"
+  frame_line "$WHITE" "ISO       $ISO"
+  frame_line "$WHITE" "Boot mode $BOOT_MODE"
+  frame_line "$WHITE" "Target    Not selected"
+  frame_rule
+  frame_line "$GREEN" "INSTALLATION STAGES"
+  for i in "\${!STAGES[@]}"; do
+    frame_line "$WHITE" "[\${STAGE_STATE[i]}] \${STAGES[i]}"
+    frame_line "$WHITE" "       \${STAGE_NOTE[i]}"
   done
-  printf '%s├%s┤\n' "$pad" "$(repeat_char '─' "$BOX_W")"
-  printf '%s│ %-*s │\n' "$pad" "$INNER_W" "DETECTED STORAGE"
-  while IFS= read -r line; do fit_line "$line"; done <<<"$DISK_ROWS"
-  printf '%s├%s┤\n' "$pad" "$(repeat_char '─' "$BOX_W")"
-  printf '%s│ %-*s │\n' "$pad" "$INNER_W" "STATUS"
-  fit_line "${STATUS_MESSAGE:-Preparing...}"
-  printf '%s└%s┘\n' "$pad" "$(repeat_char '─' "$BOX_W")"
+  frame_rule
+  frame_line "$GREEN" "DETECTED STORAGE"
+  while IFS= read -r line; do frame_line "$WHITE" "$line"; done <<<"$DISK_ROWS"
+  frame_rule
+  frame_line "$GREEN" "STATUS"
+  frame_line "$WHITE" "\${STATUS_MESSAGE:-Preparing...}"
+  printf '%s%s└%s┘%s\n' "$pad" "$RED" "$(repeat_char '─' "$BOX_W")" "$RESET"
 }
 
 set_stage() {
