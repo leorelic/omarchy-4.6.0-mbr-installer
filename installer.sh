@@ -444,7 +444,6 @@ check_official_runtime() {
   done
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-iso-install ]] || die "Omarchy 4.6.0 installer runtime is missing from the mounted SquashFS."
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-luks-calibrate ]] || die "Omarchy's LUKS calibration helper is missing."
-  [[ -x $LIVE_ROOT/usr/bin/python3 ]] || die "Python 3 is missing from the mounted Omarchy 4.6.0 live SquashFS."
   [[ -r "$SETUP_FORM" ]] || die "Omarchy 4.6.0 setup form is missing from both supported locations in the mounted SquashFS."
   [[ -r $LIVE_ROOT/usr/share/omarchy-iso/orchestrator/phases_impl.py ]] || die "Omarchy 4.6.0 installation engine is missing from the mounted Omarchy 4.6.0 live SquashFS."
   [[ -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs && -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs.sha256 ]] ||
@@ -1963,7 +1962,6 @@ check_official_runtime() {
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-luks-calibrate ]] || die "Omarchy's LUKS calibration helper is missing."
   [[ -r "$SETUP_FORM" ]] || die "Omarchy 4.6.0 setup form is missing from both supported locations in the mounted SquashFS."
   [[ -r $LIVE_ROOT/usr/share/omarchy-iso/orchestrator/phases_impl.py ]] || die "Omarchy 4.6.0 installation engine is missing."
-  [[ -x $LIVE_ROOT/usr/bin/python3 ]] || die "Python 3 is missing or not executable in the mounted Omarchy 4.6.0 runtime."
   [[ -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs && -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs.sha256 ]] ||
     die "Omarchy's root image or its checksum is missing from the mounted ISO."
 
@@ -2716,6 +2714,7 @@ run_official_install() {
   export OMARCHY_DASHBOARD_TTY="$(tty)"
   export OMARCHY_CUSTOM_BOOTLOADER="$BOOTLOADER"
   export OMARCHY_TARGET_DISK="$TARGET_DISK"
+  export OMARCHY_TARGET_MOUNT="$TARGET_MOUNT"
   export OMARCHY_BOOT_PARTITION="$BOOT_PARTITION"
   export OMARCHY_LUKS_UUID="$LUKS_UUID"
   export OMARCHY_MBR_BACKUP="$BACKUP_DIR/mbr.before"
@@ -2724,20 +2723,15 @@ run_official_install() {
   write_official_runner
   touch "$INSTALL_LOG" || die "Could not create the Omarchy installation log."
   mkdir -p /run/omarchy-install || die "Could not create the Omarchy runtime state directory."
-  # arch-chroot exposes host /run, /dev, /proc and /sys. Bind the prepared target
-  # and persistent log; the runner/config/ISO remain available through shared /run.
-  mount --rbind "$TARGET_MOUNT" "$LIVE_ROOT/mnt" || die "Could not expose the prepared target and its submounts to Omarchy's runtime."
-  LIVE_TARGET_BIND_OWNED=true
-  mount --bind /var/log "$LIVE_ROOT/var/log" || die "Could not expose the installer log directory to Omarchy's runtime."
-  LIVE_LOG_BIND_OWNED=true
-  # Run the official Python runner directly. Do not execute any Bash binary
-  # from inside the SquashFS or through a /run bind mount: those paths can
-  # inherit noexec permissions. arch-chroot sets up /dev, /proc, /sys and /run;
-  # Python is the actual Omarchy 4.6.0 installer runtime.
+  # Run the official 4.6.0 Python orchestrator in the running Arch Live
+  # environment. Its Python/archinstall dependencies belong to Arch Live;
+  # they must not be looked up inside the separately mounted SquashFS.
+  # The prepared target already lives at $TARGET_MOUNT, and both official
+  # pre-mounted configuration paths are set to that exact location.
   : > "$INSTALL_LOG" || die "Could not reset the Omarchy installation log."
   # Keep the outer full-screen interface clean; the Python installer writes
   # all output to its dedicated log. Copy the tail back to the USB log on exit.
-  if arch-chroot "$LIVE_ROOT" /usr/bin/python3 -c 'import os, runpy, sys; os.chdir("/usr/share/omarchy-iso"); sys.path.insert(0, "/usr/share/omarchy-iso"); runpy.run_path("/run/omarchy-mbr-installer/run_official_installer.py", run_name="__main__")' >>"$INSTALL_LOG" 2>&1; then
+  if python3 "$INSTALL_RUNNER" >>"$INSTALL_LOG" 2>&1; then
     tail -n 30 "$INSTALL_LOG" >>"$INSTALLER_LOG" 2>/dev/null || true
   else
     local install_rc=$?
@@ -2746,7 +2740,7 @@ run_official_install() {
       tail -n 40 "$INSTALL_LOG" 2>/dev/null || true
       printf '===== End Omarchy installer output =====\n'
     } >>"$INSTALLER_LOG"
-    die "Omarchy 4.6.0 Python installer failed inside arch-chroot (exit code $install_rc)." "$install_rc"
+    die "Omarchy 4.6.0 Python installer failed in Arch Live (exit code $install_rc)." "$install_rc"
   fi
 }
 perform_installation() {
