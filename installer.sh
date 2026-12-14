@@ -179,7 +179,7 @@ if $TTY_OK; then
     case "${choice,,}" in
       p)
         MENU_ACTIVE=false
-        mapfile -t PARTITIONS < <(lsblk -rpn -o NAME,SIZE,TYPE,FSTYPE 2>/dev/null | awk '$3 == "part" { printf "%s|%s|%s\\n", $1, $2, $4 }')
+        mapfile -t PARTITIONS < <(lsblk -rpn -o NAME,SIZE,TYPE,FSTYPE 2>/dev/null | awk '$3 == "part" { printf "%s|%s|%s\n", $1, $2, $4 }')
         PAGE=partition
         STATUS_MESSAGE="Select the partition number."
         render
