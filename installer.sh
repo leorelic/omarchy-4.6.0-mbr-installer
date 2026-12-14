@@ -1623,8 +1623,13 @@ if $TTY_OK; then
               # The official Omarchy dashboard owns the final reboot prompt.
               exit 0
             else
+              install_rc=$?
+              FAILURE_REASON="Installation returned a non-zero status without a more specific stop message."
+              FAILURE_EXIT_CODE=$install_rc
+              FAILURE_STAGE="${STATUS_MESSAGE:-Installation}"
+              FAILURE_LOG_TAIL="$(tail -n 5 "$INSTALLER_LOG" 2>/dev/null || true)"
               PAGE=error
-              STATUS_MESSAGE="Installation failed. Review $INSTALLER_LOG before rebooting."
+              STATUS_MESSAGE="Installation failed (exit code $install_rc)."
               render
               printf '\n\033[?25h'
               read -r -p "Press Enter to return to the shell... " _ </dev/tty
@@ -3097,8 +3102,13 @@ if $TTY_OK; then
               # The official Omarchy dashboard owns the final reboot prompt.
               exit 0
             else
+              install_rc=$?
+              FAILURE_REASON="Installation returned a non-zero status without a more specific stop message."
+              FAILURE_EXIT_CODE=$install_rc
+              FAILURE_STAGE="${STATUS_MESSAGE:-Installation}"
+              FAILURE_LOG_TAIL="$(tail -n 5 "$INSTALLER_LOG" 2>/dev/null || true)"
               PAGE=error
-              STATUS_MESSAGE="Installation failed. Review $INSTALLER_LOG before rebooting."
+              STATUS_MESSAGE="Installation failed (exit code $install_rc)."
               render
               printf '\n\033[?25h'
               read -r -p "Press Enter to return to the shell... " _ </dev/tty
