@@ -53,7 +53,7 @@ INNER_W=$((BOX_W - 4))
 
 BOOT_MODE="Legacy BIOS"
 [[ -d /sys/firmware/efi ]] && BOOT_MODE="UEFI"
-DISK_ROWS="$(lsblk -e7 -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS 2>/dev/null | head -8 || true)"
+DISK_ROWS="$(lsblk --ascii -e7 -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS 2>/dev/null | head -8 || true)"
 [[ -n $DISK_ROWS ]] || DISK_ROWS="(unable to read block devices)"
 
 STAGES=("Startup checks" "ISO presence" "Boot mode" "Block-device inventory" "Partition-target installer")
@@ -82,7 +82,7 @@ frame_line() {
       "$pad" "$RED" "$RESET" "$color" "$INNER_W" "$part" "$RESET" "$RED" "$RESET"
   done < <(
     if [[ $wrap_mode == hard ]]; then
-      printf '%s\n' "$value" | fold -w "$INNER_W"
+      printf '%s\n' "$value" | expand -t 8 | fold -w "$INNER_W"
     else
       printf '%s\n' "$value" | fold -s -w "$INNER_W"
     fi
