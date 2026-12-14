@@ -30,8 +30,14 @@ fi
 
 cleanup() {
   unset PASSWORD PASSWORD_CONFIRM PASSWORD_HASH
+  if $TTY_OK; then stty echo </dev/tty 2>/dev/null || true; fi
   if [[ -n ${INSTALL_WORK_DIR:-} ]]; then
-    rm -rf "$INSTALL_WORK_DIR"
+    if findmnt -rn -M "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1; then
+      umount "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1 || true
+    fi
+    if ! findmnt -rn -M "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1; then
+      rm -rf "$INSTALL_WORK_DIR"
+    fi
   fi
   if $ALT_SCREEN; then
     printf '\033[0m\033[?25h\033[?1049l'
@@ -642,6 +648,7 @@ import os
 import re
 import sys
 import subprocess
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -860,6 +867,12 @@ if bootloader == "GRUB":
                 )
                 print("GRUB setup failed; installed Omarchy's Limine BIOS boot code as a fallback.")
         except Exception as fallback_error:
+            try:
+                saved = Path("/var/log/omarchy-mbr-before.bin")
+                shutil.copy2(mbr_backup, saved)
+                print(f"Saved the original MBR backup to {saved}", file=sys.stderr)
+            except Exception:
+                pass
             print(f"WARNING: boot-code recovery also failed: {fallback_error}", file=sys.stderr)
         raise
 
@@ -947,8 +960,8 @@ render() {
     frame_line "$WHITE" "Enter the number at the prompt below the frame."
   elif [[ ${PAGE:-welcome} == bootloader ]]; then
     frame_line "$GREEN" "SELECT BOOTLOADER"
-    frame_line "$WHITE" "[1] Limine — FAT32 /boot (Omarchy 4.6.0 layout)"
-    frame_line "$WHITE" "[2] GRUB — ext4 /boot (custom BIOS layout)"
+    frame_line "$WHITE" "[1] Limine — 2 GiB FAT32 /boot (Omarchy 4.6.0 layout)"
+    frame_line "$WHITE" "[2] GRUB — 2 GiB ext4 /boot (custom BIOS layout)"
     frame_rule
     frame_line "$WHITE" "Target: ${TARGET_PARTITION:-unset} | Parent drive: ${TARGET_DISK:-unknown}"
     frame_line "$WHITE" "${STATUS_MESSAGE:-Choose a bootloader.}"
@@ -1024,8 +1037,8 @@ render() {
     frame_line "$GREEN" "INSTALLATION COMPLETE"
     frame_line "$WHITE" "Omarchy 4.6.0 installation has finished."
     frame_rule
-    frame_line "$GREEN" "Remove the installer USB and reboot the computer."
-    frame_line "$WHITE" "Press Enter when you are ready to reboot."
+    frame_line "$GREEN" "Remove the installer USB and reboot when ready."
+    frame_line "$WHITE" "The official Omarchy dashboard handles the final reboot prompt."
   elif [[ ${PAGE:-welcome} == error ]]; then
     frame_line "$RED" "INSTALLATION FAILED"
     frame_line "$WHITE" "${STATUS_MESSAGE:-The installation did not complete.}"
