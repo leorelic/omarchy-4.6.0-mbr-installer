@@ -276,7 +276,6 @@ render() {
     done
     frame_rule
     frame_line "$WHITE" "${STATUS_MESSAGE:-Enter a number, or type S to search.}"
-  fi
   elif [[ ${PAGE:-welcome} == summary ]]; then
     frame_line "$GREEN" "REVIEW INSTALLATION"
     frame_line "$WHITE" "Partition : ${TARGET_PARTITION:-unset} (${TARGET_SIZE:-?}, current: ${TARGET_FS:-unknown})"
