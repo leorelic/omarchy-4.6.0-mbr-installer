@@ -365,7 +365,7 @@ prepare_partition_plan() {
   TARGET_END=${TARGET_END%s}
   [[ $TARGET_START =~ ^[0-9]+$ && $TARGET_END =~ ^[0-9]+$ ]] || die "Could not read the selected partition's sector boundaries."
 
-  TARGET_SECTOR_SIZE=$(blockdev --getss "$TARGET_DISK")
+  TARGET_SECTOR_SIZE=$(blockdev --getss "$TARGET_DISK") || die "Could not read the disk's logical sector size."
   (( TARGET_SECTOR_SIZE > 0 && 1048576 % TARGET_SECTOR_SIZE == 0 && BOOT_SIZE_BYTES % TARGET_SECTOR_SIZE == 0 )) ||
     die "The disk's logical sector size is not supported by the aligned 2 GiB boot-partition layout."
   alignment_sectors=$((1048576 / TARGET_SECTOR_SIZE))
@@ -438,8 +438,8 @@ verify_install_media() {
   PAGE=progress
   STATUS_MESSAGE="Verifying the Omarchy 4.6.0 root image before touching the disk..."
   render
-  mkdir -p "$INSTALL_WORK_DIR" /var/log
-  chmod 700 "$INSTALL_WORK_DIR"
+  mkdir -p "$INSTALL_WORK_DIR" /var/log || die "Could not create the temporary installer directory."
+  chmod 700 "$INSTALL_WORK_DIR" || die "Could not secure the temporary installer directory."
   if ! /usr/local/bin/omarchy-wait-root-image-verify >>"$INSTALL_LOG" 2>&1; then
     die "Omarchy's root-image verification failed. No partitions have been changed. See $INSTALL_LOG."
   fi
@@ -500,38 +500,58 @@ format_and_mount_target() {
   local top="/run/omarchy-mbr-installer/btrfs-top"
   STATUS_MESSAGE="Formatting the new /boot partition and creating the encrypted root..."
   render
-  wipefs -af "$TARGET_PARTITION" "$BOOT_PARTITION" >>"$INSTALL_LOG" 2>&1
+  wipefs -af "$TARGET_PARTITION" "$BOOT_PARTITION" >>"$INSTALL_LOG" 2>&1 ||
+    die "Could not clear the selected partition signatures. Reboot before retrying."
 
   if [[ $BOOT_FS == "FAT32" ]]; then
-    mkfs.fat -F 32 -n OMARCHY_BOOT "$BOOT_PARTITION" >>"$INSTALL_LOG" 2>&1
+    mkfs.fat -F 32 -n OMARCHY_BOOT "$BOOT_PARTITION" >>"$INSTALL_LOG" 2>&1 ||
+      die "Could not format the new FAT32 /boot partition."
   else
-    mkfs.ext4 -F -L OMARCHY_BOOT "$BOOT_PARTITION" >>"$INSTALL_LOG" 2>&1
+    mkfs.ext4 -F -L OMARCHY_BOOT "$BOOT_PARTITION" >>"$INSTALL_LOG" 2>&1 ||
+      die "Could not format the new ext4 /boot partition."
   fi
 
-  printf '%s' "$PASSWORD" | /usr/local/bin/omarchy-luks-calibrate format "$TARGET_PARTITION" >>"$INSTALL_LOG" 2>&1
-  cryptsetup open --persistent --allow-discards --perf-no_read_workqueue "$TARGET_PARTITION" omarchy_root >>"$INSTALL_LOG" 2>&1
-  LUKS_UUID=$(cryptsetup luksUUID "$TARGET_PARTITION" 2>>"$INSTALL_LOG")
+  if ! printf '%s' "$PASSWORD" | /usr/local/bin/omarchy-luks-calibrate format "$TARGET_PARTITION" >>"$INSTALL_LOG" 2>&1; then
+    die "Omarchy's LUKS2 formatting helper failed. Reboot before retrying."
+  fi
+  cryptsetup open --persistent --allow-discards --perf-no_read_workqueue "$TARGET_PARTITION" omarchy_root >>"$INSTALL_LOG" 2>&1 ||
+    die "Could not open the new LUKS2 container."
+  LUKS_UUID=$(cryptsetup luksUUID "$TARGET_PARTITION" 2>>"$INSTALL_LOG") ||
+    die "Could not read the new LUKS UUID."
   [[ -n $LUKS_UUID ]] || die "Could not read the new LUKS UUID."
 
-  mkfs.btrfs -f -K -L omarchy_root "$ROOT_MAPPER" >>"$INSTALL_LOG" 2>&1
-  mkdir -p "$top"
-  mount -o subvolid=5 "$ROOT_MAPPER" "$top" >>"$INSTALL_LOG" 2>&1
-  btrfs subvolume create "$top/@" >>"$INSTALL_LOG" 2>&1
-  btrfs subvolume create "$top/@home" >>"$INSTALL_LOG" 2>&1
-  btrfs subvolume create "$top/@log" >>"$INSTALL_LOG" 2>&1
-  btrfs subvolume create "$top/@pkg" >>"$INSTALL_LOG" 2>&1
-  umount "$top" >>"$INSTALL_LOG" 2>&1
+  mkfs.btrfs -f -K -L omarchy_root "$ROOT_MAPPER" >>"$INSTALL_LOG" 2>&1 ||
+    die "Could not create Btrfs inside the LUKS2 container."
+  mkdir -p "$top" || die "Could not create the temporary Btrfs mountpoint."
+  mount -o subvolid=5 "$ROOT_MAPPER" "$top" >>"$INSTALL_LOG" 2>&1 ||
+    die "Could not mount the new Btrfs filesystem."
+  btrfs subvolume create "$top/@" >>"$INSTALL_LOG" 2>&1 ||
+    die "Could not create the @ subvolume."
+  btrfs subvolume create "$top/@home" >>"$INSTALL_LOG" 2>&1 ||
+    die "Could not create the @home subvolume."
+  btrfs subvolume create "$top/@log" >>"$INSTALL_LOG" 2>&1 ||
+    die "Could not create the @log subvolume."
+  btrfs subvolume create "$top/@pkg" >>"$INSTALL_LOG" 2>&1 ||
+    die "Could not create the @pkg subvolume."
+  umount "$top" >>"$INSTALL_LOG" 2>&1 || die "Could not unmount the Btrfs top-level mount."
 
-  mkdir -p "$TARGET_MOUNT"
-  mount -o noatime,compress=zstd:1,subvol=@ "$ROOT_MAPPER" "$TARGET_MOUNT" >>"$INSTALL_LOG" 2>&1
-  mkdir -p "$TARGET_MOUNT/home" "$TARGET_MOUNT/var/log" "$TARGET_MOUNT/var/cache/pacman/pkg" "$TARGET_MOUNT/boot"
-  mount -o noatime,compress=zstd:1,subvol=@home "$ROOT_MAPPER" "$TARGET_MOUNT/home" >>"$INSTALL_LOG" 2>&1
-  mount -o noatime,compress=zstd:1,subvol=@log "$ROOT_MAPPER" "$TARGET_MOUNT/var/log" >>"$INSTALL_LOG" 2>&1
-  mount -o noatime,compress=zstd:1,subvol=@pkg "$ROOT_MAPPER" "$TARGET_MOUNT/var/cache/pacman/pkg" >>"$INSTALL_LOG" 2>&1
+  mkdir -p "$TARGET_MOUNT" || die "Could not create the target mountpoint."
+  mount -o noatime,compress=zstd:1,subvol=@ "$ROOT_MAPPER" "$TARGET_MOUNT" >>"$INSTALL_LOG" 2>&1 ||
+    die "Could not mount the @ root subvolume."
+  mkdir -p "$TARGET_MOUNT/home" "$TARGET_MOUNT/var/log" "$TARGET_MOUNT/var/cache/pacman/pkg" "$TARGET_MOUNT/boot" ||
+    die "Could not create Omarchy's target mount directories."
+  mount -o noatime,compress=zstd:1,subvol=@home "$ROOT_MAPPER" "$TARGET_MOUNT/home" >>"$INSTALL_LOG" 2>&1 ||
+    die "Could not mount the @home subvolume."
+  mount -o noatime,compress=zstd:1,subvol=@log "$ROOT_MAPPER" "$TARGET_MOUNT/var/log" >>"$INSTALL_LOG" 2>&1 ||
+    die "Could not mount the @log subvolume."
+  mount -o noatime,compress=zstd:1,subvol=@pkg "$ROOT_MAPPER" "$TARGET_MOUNT/var/cache/pacman/pkg" >>"$INSTALL_LOG" 2>&1 ||
+    die "Could not mount the @pkg subvolume."
   if [[ $BOOT_FS == "FAT32" ]]; then
-    mount -t vfat "$BOOT_PARTITION" "$TARGET_MOUNT/boot" >>"$INSTALL_LOG" 2>&1
+    mount -t vfat "$BOOT_PARTITION" "$TARGET_MOUNT/boot" >>"$INSTALL_LOG" 2>&1 ||
+      die "Could not mount the FAT32 /boot partition."
   else
-    mount -t ext4 "$BOOT_PARTITION" "$TARGET_MOUNT/boot" >>"$INSTALL_LOG" 2>&1
+    mount -t ext4 "$BOOT_PARTITION" "$TARGET_MOUNT/boot" >>"$INSTALL_LOG" 2>&1 ||
+      die "Could not mount the ext4 /boot partition."
   fi
 }
 write_official_install_config() {
@@ -616,7 +636,7 @@ write_official_install_config() {
       "packages": ["base-devel","git","omarchy-keyring",$settings,$runtime],
       "profile_config": {"gfx_driver":null,"greeter":null,"profile":{}},
       "version": "3.0.9"
-    }' >"$INSTALL_CONFIG"
+    }' >"$INSTALL_CONFIG" || die "Could not create the Omarchy installation configuration."
 
   jq -n \
     --arg username "$USERNAME" \
@@ -631,8 +651,8 @@ write_official_install_config() {
         "sudo": true,
         "username": $username
       }]
-    }' >"$INSTALL_CREDS"
-  chmod 600 "$INSTALL_CONFIG" "$INSTALL_CREDS"
+    }' >"$INSTALL_CREDS" || die "Could not create the Omarchy credentials file."
+  chmod 600 "$INSTALL_CONFIG" "$INSTALL_CREDS" || die "Could not secure the Omarchy configuration and credentials."
 }
 
 write_official_runner() {
@@ -882,7 +902,7 @@ if bootloader == "GRUB":
 
 sys.exit(0)
 PY
-  chmod 700 "$INSTALL_RUNNER"
+  chmod 700 "$INSTALL_RUNNER" || die "Could not secure the temporary Omarchy installation runner."
 }
 
 run_official_install() {
@@ -909,8 +929,8 @@ run_official_install() {
   export OMARCHY_MBR_BACKUP_SECTORS="$MBR_BACKUP_SECTORS"
 
   write_official_runner
-  touch "$INSTALL_LOG"
-  mkdir -p /run/omarchy-install
+  touch "$INSTALL_LOG" || die "Could not create the Omarchy installation log."
+  mkdir -p /run/omarchy-install || die "Could not create the Omarchy installation state directory."
   /usr/local/bin/omarchy-install-dashboard \
     "$INSTALL_LOG" "$INSTALL_STATE" -- /usr/bin/python3 "$INSTALL_RUNNER"
 }
