@@ -50,7 +50,7 @@ die() {
 
 [[ $EUID -eq 0 ]] || die "Run from the Arch live environment as root."
 [[ -f "$ISO" ]] || die "ISO not found beside installer.sh: $ISO"
-for cmd in lsblk findmnt sfdisk blkid timedatectl awk sed mount umount mkdir tee tail grep head find losetup python3 sha256sum; do
+for cmd in lsblk findmnt mountpoint sfdisk blkid timedatectl awk sed mount umount mkdir tee tail grep head find losetup python3 sha256sum; do
   command -v "$cmd" >/dev/null 2>&1 || die "Required command missing: $cmd"
 done
 
@@ -103,7 +103,6 @@ cleanup() {
     if umount /var/cache/omarchy/mirror/offline >/dev/null 2>&1; then OFFLINE_MIRROR_BIND_OWNED=false
     else printf 'WARNING: could not unmount /var/cache/omarchy/mirror/offline.\\n' >&2; fi
   fi
-  rmdir /var/cache/omarchy/mirror/offline /var/cache/omarchy/mirror /var/cache/omarchy 2>/dev/null || true
 
   # Remove only the runtime paths this invocation bind-mounted.
   if [[ ${OMARCHY_PATH_BIND_OWNED:-false} == true ]]; then
