@@ -24,7 +24,22 @@ exec 3>&1
 exec > >(tee -a "$INSTALLER_LOG" >&3) 2>&1
 printf '\n===== Omarchy 4.6.0 installer started: %s =====\n' "$(date --iso-8601=seconds 2>/dev/null || date)"
 
-die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+die() {
+  local rc=$? message="$*"
+  printf 'ERROR: %s\n' "$message" >&2
+  FAILURE_REASON="$message"
+  FAILURE_EXIT_CODE=$rc
+  FAILURE_STAGE="${STATUS_MESSAGE:-Preflight}"
+  FAILURE_LOG_TAIL="$(tail -n 5 "$INSTALLER_LOG" 2>/dev/null || true)"
+  if [[ ${TTY_OK:-false} == true ]] && declare -F render >/dev/null 2>&1; then
+    PAGE=error
+    STATUS_MESSAGE="Stopped: $message"
+    render
+    printf '\n\033[?25h'
+    read -r -p "Press Enter to return to the shell... " _ </dev/tty
+  fi
+  exit 1
+}
 
 [[ $EUID -eq 0 ]] || die "Run from the Arch live environment as root."
 [[ -f "$ISO" ]] || die "ISO not found beside installer.sh: $ISO"
@@ -521,9 +536,10 @@ prepare_partition_plan() {
   alignment_sectors=$((1048576 / TARGET_SECTOR_SIZE))
   boot_sectors=$((BOOT_SIZE_BYTES / TARGET_SECTOR_SIZE))
 
-  luks_type=$(blkid -s TYPE -o value "$TARGET_PARTITION" 2>/dev/null || true)
-  [[ $luks_type != "crypto_LUKS" ]] ||
-    die "The selected partition is already LUKS-encrypted. It may be from an earlier install attempt; inspect the layout before retrying."
+  # Stale signatures (including LUKS headers from a failed attempt) are not
+  # a blocker. The selected, unmounted partition is wiped and reformatted
+  # after the user confirms the installation.
+  printf 'Existing signatures on %s will be erased during installation.\n' "$TARGET_PARTITION"
   existing_boot=$(awk -F: -v n="$TARGET_PART_NUM" -v e="$TARGET_END" -v b="$boot_sectors" -v a="$alignment_sectors" '
     $1 ~ /^[0-9]+$/ && $1 != n {
       s=$2; z=$3; sub(/s$/, "", s); sub(/s$/, "", z);
@@ -1229,8 +1245,13 @@ run_official_install() {
   LIVE_LOG_BIND_OWNED=true
   [[ -n ${LIVE_BASH:-} && -x "$INSTALL_WORK_DIR/host-bash" ]] ||
     die "The bound ArchISO Bash executable is no longer available."
-  arch-chroot "$LIVE_ROOT" "$LIVE_BASH" /run/omarchy-mbr-installer/omarchy-install-dashboard \
-    "$INSTALL_LOG" "$INSTALL_STATE" -- /usr/bin/python3 /run/omarchy-mbr-installer/run_official_installer.py
+  if arch-chroot "$LIVE_ROOT" "$LIVE_BASH" /run/omarchy-mbr-installer/omarchy-install-dashboard \
+    "$INSTALL_LOG" "$INSTALL_STATE" -- /usr/bin/python3 /run/omarchy-mbr-installer/run_official_installer.py; then
+    :
+  else
+    local install_rc=$?
+    die "Omarchy 4.6.0 dashboard/installer failed inside arch-chroot (exit code $install_rc)."
+  fi
 }
 perform_installation() {
   set_install_progress 1 "Starting Omarchy 4.6.0 installation..."
@@ -1375,8 +1396,13 @@ render() {
   elif [[ ${PAGE:-welcome} == error ]]; then
     frame_line "$RED" "INSTALLATION FAILED"
     frame_line "$WHITE" "${STATUS_MESSAGE:-The installation did not complete.}"
+    frame_line "$WHITE" "Reason: ${FAILURE_REASON:-not captured}"
+    frame_line "$WHITE" "Stage: ${FAILURE_STAGE:-unknown}"
+    frame_line "$WHITE" "Exit code: ${FAILURE_EXIT_CODE:-unknown}"
     frame_rule
-    frame_line "$WHITE" "Installer log: $INSTALLER_LOG"
+    frame_line "$WHITE" "Last installer output:"
+    while IFS= read -r error_line; do frame_line "$WHITE" "$error_line" hard; done <<<"${FAILURE_LOG_TAIL:-No recent log output captured.}"
+    frame_line "$WHITE" "Full log: $INSTALLER_LOG"
     frame_line "$WHITE" "Do not assume the target is bootable."
     frame_line "$WHITE" "Boot-code recovery depends on the selected bootloader; see the log."
   else
@@ -2001,9 +2027,10 @@ prepare_partition_plan() {
   alignment_sectors=$((1048576 / TARGET_SECTOR_SIZE))
   boot_sectors=$((BOOT_SIZE_BYTES / TARGET_SECTOR_SIZE))
 
-  luks_type=$(blkid -s TYPE -o value "$TARGET_PARTITION" 2>/dev/null || true)
-  [[ $luks_type != "crypto_LUKS" ]] ||
-    die "The selected partition is already LUKS-encrypted. It may be from an earlier install attempt; inspect the layout before retrying."
+  # Stale signatures (including LUKS headers from a failed attempt) are not
+  # a blocker. The selected, unmounted partition is wiped and reformatted
+  # after the user confirms the installation.
+  printf 'Existing signatures on %s will be erased during installation.\n' "$TARGET_PARTITION"
   existing_boot=$(awk -F: -v n="$TARGET_PART_NUM" -v e="$TARGET_END" -v b="$boot_sectors" -v a="$alignment_sectors" '
     $1 ~ /^[0-9]+$/ && $1 != n {
       s=$2; z=$3; sub(/s$/, "", s); sub(/s$/, "", z);
@@ -2692,8 +2719,13 @@ run_official_install() {
   LIVE_LOG_BIND_OWNED=true
   [[ -n ${LIVE_BASH:-} && -x "$INSTALL_WORK_DIR/host-bash" ]] ||
     die "The bound ArchISO Bash executable is no longer available."
-  arch-chroot "$LIVE_ROOT" "$LIVE_BASH" /run/omarchy-mbr-installer/omarchy-install-dashboard \
-    "$INSTALL_LOG" "$INSTALL_STATE" -- /usr/bin/python3 /run/omarchy-mbr-installer/run_official_installer.py
+  if arch-chroot "$LIVE_ROOT" "$LIVE_BASH" /run/omarchy-mbr-installer/omarchy-install-dashboard \
+    "$INSTALL_LOG" "$INSTALL_STATE" -- /usr/bin/python3 /run/omarchy-mbr-installer/run_official_installer.py; then
+    :
+  else
+    local install_rc=$?
+    die "Omarchy 4.6.0 dashboard/installer failed inside arch-chroot (exit code $install_rc)."
+  fi
 }
 perform_installation() {
   set_install_progress 1 "Starting Omarchy 4.6.0 installation..."
@@ -2838,8 +2870,13 @@ render() {
   elif [[ ${PAGE:-welcome} == error ]]; then
     frame_line "$RED" "INSTALLATION FAILED"
     frame_line "$WHITE" "${STATUS_MESSAGE:-The installation did not complete.}"
+    frame_line "$WHITE" "Reason: ${FAILURE_REASON:-not captured}"
+    frame_line "$WHITE" "Stage: ${FAILURE_STAGE:-unknown}"
+    frame_line "$WHITE" "Exit code: ${FAILURE_EXIT_CODE:-unknown}"
     frame_rule
-    frame_line "$WHITE" "Installer log: $INSTALLER_LOG"
+    frame_line "$WHITE" "Last installer output:"
+    while IFS= read -r error_line; do frame_line "$WHITE" "$error_line" hard; done <<<"${FAILURE_LOG_TAIL:-No recent log output captured.}"
+    frame_line "$WHITE" "Full log: $INSTALLER_LOG"
     frame_line "$WHITE" "Do not assume the target is bootable."
     frame_line "$WHITE" "Boot-code recovery depends on the selected bootloader; see the log."
   else
