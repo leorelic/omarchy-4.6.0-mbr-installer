@@ -126,6 +126,42 @@ render() {
     frame_line "$GREEN" "STATUS"
     frame_line "$WHITE" "${STATUS_MESSAGE:-Select a partition number.}"
     frame_line "$WHITE" "Enter the number at the prompt below the frame."
+  elif [[ ${PAGE:-welcome} == bootloader ]]; then
+    frame_line "$GREEN" "SELECT BOOTLOADER"
+    frame_line "$WHITE" "[1] Limine — included in the Omarchy ISO"
+    frame_line "$WHITE" "[2] GRUB — available in Arch Live"
+    frame_rule
+    frame_line "$WHITE" "Target: ${TARGET_PARTITION:-unset} | Parent drive: ${TARGET_DISK:-unknown}"
+    frame_line "$WHITE" "${STATUS_MESSAGE:-Choose a bootloader.}"
+  elif [[ ${PAGE:-welcome} == username ]]; then
+    frame_line "$GREEN" "CREATE USER"
+    frame_line "$WHITE" "Choose the username for your Omarchy account."
+    frame_line "$WHITE" "Allowed: lowercase letters, numbers, _ and -."
+    frame_rule
+    frame_line "$WHITE" "${STATUS_MESSAGE:-Enter a username.}"
+  elif [[ ${PAGE:-welcome} == password ]]; then
+    frame_line "$GREEN" "SET PASSWORD"
+    frame_line "$WHITE" "One password will be used for your user, root and LUKS."
+    frame_line "$WHITE" "Password input is hidden."
+    frame_rule
+    frame_line "$WHITE" "${STATUS_MESSAGE:-Enter a strong password.}"
+  elif [[ ${PAGE:-welcome} == locale ]]; then
+    frame_line "$GREEN" "SELECT LOCALE"
+    frame_line "$WHITE" "Example: en_US.UTF-8 (default)"
+    frame_rule
+    frame_line "$WHITE" "${STATUS_MESSAGE:-Enter the system locale.}"
+  elif [[ ${PAGE:-welcome} == summary ]]; then
+    frame_line "$GREEN" "REVIEW INSTALLATION"
+    frame_line "$WHITE" "Partition : ${TARGET_PARTITION:-unset} (${TARGET_SIZE:-?}, ${TARGET_FS:-unknown})"
+    frame_line "$WHITE" "Drive     : ${TARGET_DISK:-unknown}"
+    frame_line "$WHITE" "Bootloader: ${BOOTLOADER:-unset}"
+    frame_line "$WHITE" "Username  : ${USERNAME:-unset}"
+    frame_line "$WHITE" "Password  : Set (hidden; shared for user/root/LUKS)"
+    frame_line "$WHITE" "Locale    : ${LOCALE:-unset}"
+    frame_rule
+    frame_line "$RED" "No disks have been changed."
+    frame_line "$WHITE" "${STATUS_MESSAGE:-Review all details carefully.}"
+    frame_line "$GREEN" "[Y] CONFIRM     [N] CANCEL"
   else
     frame_line "$GREEN" "SYSTEM OVERVIEW"
     frame_line "$WHITE" "ISO       $ISO"
@@ -208,12 +244,65 @@ if $TTY_OK; then
         fi
         if [[ $selection =~ ^[0-9]+$ ]] && (( selection >= 1 && selection <= ${#PARTITIONS[@]} )); then
           IFS='|' read -r TARGET_PARTITION TARGET_SIZE TARGET_FS <<<"${PARTITIONS[selection-1]}"
-          PAGE=partition
-          STATUS_MESSAGE="Selected $TARGET_PARTITION ($TARGET_SIZE, ${TARGET_FS:-unknown}). No disks were changed."
+          TARGET_DISK="$(lsblk -no PKNAME "$TARGET_PARTITION" 2>/dev/null | head -n1)"
+          [[ -n $TARGET_DISK ]] && TARGET_DISK="/dev/$TARGET_DISK" || TARGET_DISK="unknown"
+          PAGE=bootloader
+          STATUS_MESSAGE="Choose Limine or GRUB."
+          render
+          printf '\nBootloader [1/2]: '
+          IFS= read -r selection </dev/tty
+          case "$selection" in 1) BOOTLOADER="Limine";; 2) BOOTLOADER="GRUB";; *) STATUS_MESSAGE="Invalid bootloader choice."; render; read -r -p "Press Enter to exit..." _ </dev/tty; exit 2;; esac
+          PAGE=username
+          STATUS_MESSAGE="Enter a username."
+          render
+          while true; do
+            printf '\nUsername: '
+            IFS= read -r USERNAME </dev/tty
+            [[ $USERNAME =~ ^[a-z_][a-z0-9_-]*$ ]] && break
+            STATUS_MESSAGE="Invalid username. Use lowercase letters, numbers, _ or -."
+            render
+          done
+          PAGE=password
+          STATUS_MESSAGE="Enter and confirm the shared password."
+          render
+          while true; do
+            printf '\nPassword: '
+            IFS= read -r -s PASSWORD </dev/tty
+            printf '\nConfirm password: '
+            IFS= read -r -s PASSWORD_CONFIRM </dev/tty
+            printf '\n'
+            [[ -n $PASSWORD && $PASSWORD == "$PASSWORD_CONFIRM" ]] && break
+            unset PASSWORD PASSWORD_CONFIRM
+            STATUS_MESSAGE="Passwords empty or did not match. Try again."
+            render
+          done
+          unset PASSWORD_CONFIRM
+          PAGE=locale
+          LOCALE="en_US.UTF-8"
+          STATUS_MESSAGE="Press Enter for en_US.UTF-8 or enter another locale."
+          render
+          printf '\nLocale [en_US.UTF-8]: '
+          IFS= read -r locale_input </dev/tty
+          [[ -n $locale_input ]] && LOCALE=$locale_input
+          [[ $LOCALE =~ ^[A-Za-z0-9_@.-]+$ ]] || { STATUS_MESSAGE="Invalid locale."; render; read -r -p "Press Enter to exit..." _ </dev/tty; exit 2; }
+          PAGE=summary
+          STATUS_MESSAGE="Confirm only if all details are correct."
+          render
+          printf '\nConfirm installation? [y/N]: '
+          IFS= read -r confirm </dev/tty
+          unset PASSWORD
+          if [[ \${confirm,,} == y || \${confirm,,} == yes ]]; then
+            STATUS_MESSAGE="Confirmed, but the installation engine is not connected yet. No disks were changed."
+            render
+            printf '\n\033[?25h'
+            read -r -p "Press Enter to exit safely... " _ </dev/tty
+            exit 2
+          fi
+          STATUS_MESSAGE="Cancelled. No disks were changed."
           render
           printf '\n\033[?25h'
-          read -r -p "Partition selection saved for the next screen. Press Enter to exit safely... " _ </dev/tty
-          exit 2
+          read -r -p "Press Enter to exit safely... " _ </dev/tty
+          exit 0
         fi
         PAGE=partition
         STATUS_MESSAGE="Invalid selection. No disks were changed."
