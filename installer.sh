@@ -96,7 +96,12 @@ frame_rule() {
 render() {
   $TTY_OK || return 0
   local i left line
-  printf '\033[H\033[2J'
+  if [[ ${SCREEN_DRAWN:-false} == false ]]; then
+    printf '\033[2J\033[H'
+    SCREEN_DRAWN=true
+  else
+    printf '\033[H'
+  fi
   left=$(((TERM_COLS - BOX_W) / 2))
   (( left < 0 )) && left=0
   pad=$(printf '%*s' "$left" '')
