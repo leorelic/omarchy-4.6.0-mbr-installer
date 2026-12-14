@@ -35,6 +35,12 @@ cleanup() {
     if findmnt -rn -M "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1; then
       umount "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1 || true
     fi
+    if [[ ${INSTALL_SUCCESS:-false} != true ]]; then
+      umount -R "${TARGET_MOUNT:-/mnt}" >/dev/null 2>&1 || true
+      if [[ -e ${ROOT_MAPPER:-/dev/mapper/omarchy_root} ]]; then
+        cryptsetup close omarchy_root >/dev/null 2>&1 || true
+      fi
+    fi
     if ! findmnt -rn -M "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1; then
       rm -rf "$INSTALL_WORK_DIR"
     fi
@@ -229,6 +235,8 @@ generate_omarchy_hostname() {
 
 # All temporary credentials/configuration live on the live system's /run tmpfs.
 INSTALL_WORK_DIR="/run/omarchy-mbr-installer"
+BACKUP_DIR="/var/log/omarchy-mbr-installer"
+INSTALL_SUCCESS=false
 INSTALL_CONFIG="$INSTALL_WORK_DIR/user_configuration.json"
 INSTALL_CREDS="$INSTALL_WORK_DIR/user_credentials.json"
 INSTALL_RUNNER="$INSTALL_WORK_DIR/run_official_installer.py"
@@ -316,7 +324,7 @@ check_official_runtime() {
 prepare_partition_plan() {
   local pttype rm tran table target_line primary_count max_logical n
   local alignment_sectors boot_sectors root_sectors root_bytes overlap
-  local first_partition_start luks_type existing_boot
+  local first_partition_start luks_type existing_boot extended_line logical_target extended_count
 
   [[ $TARGET_DISK != "unknown" && -b $TARGET_DISK ]] || die "Could not identify the parent disk for $TARGET_PARTITION."
   [[ $(lsblk -dnro TYPE "$TARGET_PARTITION" 2>/dev/null) == "part" ]] || die "The selected target is not a normal disk partition."
@@ -336,12 +344,6 @@ prepare_partition_plan() {
     die "$TARGET_MOUNT is not empty. Clear it before installing."
   [[ ! -e $ROOT_MAPPER ]] || die "$ROOT_MAPPER already exists. Close or inspect that mapping before installing."
 
-  if [[ $BOOTLOADER == "Limine" ]] && {
-    lsblk -nrpo FSTYPE "$TARGET_DISK" 2>/dev/null | grep -iq ntfs ||
-      lsblk -nrpo PARTTYPE "$TARGET_DISK" 2>/dev/null | grep -Eiq '0x0?7|0x42'
-  }; then
-    die "A Windows/NTFS-type partition exists on this disk. To protect it, choose GRUB or select another disk."
-  fi
   if findmnt -rn -S "$TARGET_PARTITION" >/dev/null 2>&1; then
     die "$TARGET_PARTITION is mounted. Unmount it before installing."
   fi
@@ -397,10 +399,26 @@ prepare_partition_plan() {
   (( root_bytes >= 30 * 1024 * 1024 * 1024 )) ||
     die "The selected partition is too small. Omarchy needs at least 30 GiB for encrypted root plus a separate 2 GiB /boot."
 
-  overlap=$(awk -F: -v n="$TARGET_PART_NUM" -v s="$BOOT_START" -v e="$BOOT_END" '
+  logical_target=0
+  if (( TARGET_PART_NUM >= 5 )); then
+    logical_target=1
+    extended_count=$(awk -F: '$1 ~ /^[0-9]+$/ && tolower($5) == "extended" {n++} END {print n+0}' <<<"$table")
+    (( extended_count == 1 )) ||
+      die "The MBR logical partition layout does not contain exactly one extended partition."
+    extended_line=$(awk -F: -v s="$TARGET_START" -v e="$BOOT_END" '
+      $1 ~ /^[0-9]+$/ && tolower($5) == "extended" {
+        a=$2; b=$3; sub(/s$/, "", a); sub(/s$/, "", b);
+        if (a <= s && b >= e) print a ":" b
+      }
+    ' <<<"$table")
+    [[ -n $extended_line ]] ||
+      die "The existing extended partition does not contain the selected logical partition and the proposed /boot space. The installer will not resize the extended partition or touch another partition."
+  fi
+
+  overlap=$(awk -F: -v n="$TARGET_PART_NUM" -v s="$BOOT_START" -v e="$BOOT_END" -v logical="$logical_target" '
     $1 ~ /^[0-9]+$/ && $1 != n {
       a=$2; b=$3; sub(/s$/, "", a); sub(/s$/, "", b);
-      if (a <= e && b >= s) found=1
+      if (!(logical && tolower($5) == "extended") && a <= e && b >= s) found=1
     }
     END { print found+0 }
   ' <<<"$table")
@@ -443,11 +461,14 @@ verify_install_media() {
   fi
 }
 create_partition_layout() {
-  local backup="$INSTALL_WORK_DIR/partition-table.before"
+  local backup="$BACKUP_DIR/partition-table.before"
+  local mbr_backup="$BACKUP_DIR/mbr.before"
   local actual_line actual_num actual_end actual_root_end parted_fs
+  mkdir -p "$BACKUP_DIR" || die "Could not create the persistent disk-backup directory."
+  chmod 700 "$BACKUP_DIR" || die "Could not secure the disk-backup directory."
   sfdisk --dump "$TARGET_DISK" >"$backup" 2>>"$INSTALL_LOG" ||
     die "Could not back up the MBR partition table."
-  dd if="$TARGET_DISK" of="$INSTALL_WORK_DIR/mbr.before" bs=512 count="$MBR_BACKUP_SECTORS" status=none 2>>"$INSTALL_LOG" ||
+  dd if="$TARGET_DISK" of="$mbr_backup" bs=512 count="$MBR_BACKUP_SECTORS" status=none 2>>"$INSTALL_LOG" ||
     die "Could not back up the original MBR boot code and embedding area."
 
   STATUS_MESSAGE="Resizing only $TARGET_PARTITION and creating the new $BOOT_FS /boot partition..."
@@ -649,7 +670,6 @@ write_official_install_config() {
 write_official_runner() {
   cat >"$INSTALL_RUNNER" <<'PY' || die "Could not write the temporary Omarchy installation runner."
 import os
-import re
 import sys
 import subprocess
 import shutil
@@ -766,14 +786,6 @@ if bootloader == "GRUB":
     disk_fstypes = subprocess.run(
         ["lsblk", "-nrpo", "FSTYPE", disk], capture_output=True, text=True, check=True
     ).stdout.lower().split()
-    disk_parttypes = subprocess.run(
-        ["lsblk", "-nrpo", "PARTTYPE", disk], capture_output=True, text=True, check=True
-    ).stdout.lower().split()
-    windows_possible = (
-        any(fs in ("ntfs", "ntfs3") for fs in disk_fstypes)
-        or any(parttype in ("0x07", "0x7", "0x42") for parttype in disk_parttypes)
-    )
-
     try:
         if not (target / "usr/bin/grub-install").is_file() or not (target / "usr/bin/os-prober").is_file():
             subprocess.run(
@@ -848,8 +860,8 @@ if bootloader == "GRUB":
         generated = grub_cfg.read_text()
         if "menuentry 'Omarchy 4.6.0'" not in generated or f"cryptdevice=UUID={luks_uuid}:omarchy_root" not in generated:
             raise RuntimeError("Generated GRUB configuration does not contain the encrypted Omarchy boot entry")
-        if windows_possible and not re.search(r"menuentry .*Windows", generated, re.IGNORECASE):
-            raise RuntimeError("NTFS exists but os-prober did not produce a Windows entry; refusing to replace the original MBR boot code")
+        if not any("Windows" in line for line in generated.splitlines()):
+            print("WARNING: os-prober did not add a Windows menu entry. Omarchy installation will continue; Windows boot integration can be configured later.")
 
         subprocess.run(
             ["arch-chroot", str(target), "grub-install", "--target=i386-pc", "--recheck", disk],
@@ -858,24 +870,17 @@ if bootloader == "GRUB":
         print("GRUB BIOS installation and encrypted Omarchy menu entry verified.")
     except Exception:
         try:
-            if windows_possible:
+            subprocess.run(
+                ["dd", f"if={mbr_backup}", f"of={disk}", "bs=446", "count=1", "conv=notrunc", "status=none"],
+                check=True,
+            )
+            if backup_sectors > 1:
                 subprocess.run(
-                    ["dd", f"if={mbr_backup}", f"of={disk}", "bs=446", "count=1", "conv=notrunc", "status=none"],
+                    ["dd", f"if={mbr_backup}", f"of={disk}", "bs=512", "skip=1", "seek=1",
+                     f"count={backup_sectors - 1}", "conv=notrunc", "status=none"],
                     check=True,
                 )
-                if backup_sectors > 1:
-                    subprocess.run(
-                        ["dd", f"if={mbr_backup}", f"of={disk}", "bs=512", "skip=1", "seek=1",
-                         f"count={backup_sectors - 1}", "conv=notrunc", "status=none"],
-                        check=True,
-                    )
-                print("Restored the original MBR boot code and embedding area to protect the existing boot path.")
-            else:
-                phases._install_limine_bios(
-                    SimpleNamespace(target=target),
-                    SimpleNamespace(safe_dev_path=boot_partition),
-                )
-                print("GRUB setup failed; installed Omarchy's Limine BIOS boot code as a fallback.")
+            print("Restored the original MBR boot code and embedding area after GRUB setup failed.")
         except Exception as fallback_error:
             try:
                 saved = Path("/var/log/omarchy-mbr-before.bin")
@@ -911,7 +916,7 @@ run_official_install() {
   export OMARCHY_TARGET_DISK="$TARGET_DISK"
   export OMARCHY_BOOT_PARTITION="$BOOT_PARTITION"
   export OMARCHY_LUKS_UUID="$LUKS_UUID"
-  export OMARCHY_MBR_BACKUP="$INSTALL_WORK_DIR/mbr.before"
+  export OMARCHY_MBR_BACKUP="$BACKUP_DIR/mbr.before"
   export OMARCHY_MBR_BACKUP_SECTORS="$MBR_BACKUP_SECTORS"
 
   write_official_runner
@@ -1023,6 +1028,9 @@ render() {
     frame_line "$WHITE" "Subvols   : @, @home, @log, @pkg"
     frame_line "$WHITE" "Drive     : ${TARGET_DISK:-unknown}"
     frame_line "$WHITE" "Bootloader: ${BOOTLOADER:-unset}"
+    if [[ $BOOTLOADER == "GRUB" ]]; then
+      frame_line "$WHITE" "Windows   : GRUB detection is best-effort; it can be configured later."
+    fi
     frame_line "$WHITE" "Username  : ${USERNAME:-unset}"
     frame_line "$WHITE" "Password  : Set (hidden; shared for user/root/LUKS)"
     frame_line "$WHITE" "Language  : English (en_US.UTF-8)"
@@ -1263,6 +1271,7 @@ if $TTY_OK; then
           IFS= read -r confirm </dev/tty
           if [[ ${confirm,,} == y || ${confirm,,} == yes ]]; then
             if perform_installation; then
+              INSTALL_SUCCESS=true
               # The official Omarchy dashboard owns the final reboot prompt.
               exit 0
             else
