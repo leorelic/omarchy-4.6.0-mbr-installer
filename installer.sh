@@ -32,7 +32,7 @@ for cmd in lsblk findmnt sfdisk blkid timedatectl awk sed; do
 done
 
 TTY_OK=false
-[[ -t 1 && -t 0 ]] && TTY_OK=true
+[[ -t 3 && -t 0 ]] && TTY_OK=true
 ALT_SCREEN=false
 if $TTY_OK; then
   printf '\033[?1049h\033[?25l'
