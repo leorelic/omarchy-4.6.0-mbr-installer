@@ -25,7 +25,8 @@ exec > >(tee -a "$INSTALLER_LOG" >&3) 2>&1
 printf '\n===== Omarchy 4.6.0 installer started: %s =====\n' "$(date --iso-8601=seconds 2>/dev/null || date)"
 
 die() {
-  local rc=$? message="$*"
+  local rc=$? message="$1"
+  if [[ ${2:-} =~ ^[0-9]+$ ]]; then rc=$2; fi
   printf 'ERROR: %s\n' "$message" >&2
   FAILURE_REASON="$message"
   FAILURE_EXIT_CODE=$rc
@@ -458,6 +459,10 @@ check_official_runtime() {
       die "The host Bash mountpoint is not a regular file: $INSTALL_WORK_DIR/host-bash"
     : > "$INSTALL_WORK_DIR/host-bash"
     mount --bind "$HOST_BASH" "$INSTALL_WORK_DIR/host-bash" || die "Could not expose the live Bash executable through /run."
+    # /run may be mounted noexec on some ArchISO environments. A plain bind
+    # inherits that restriction, so explicitly enable execution on this bind.
+    mount -o remount,bind,exec "$INSTALL_WORK_DIR/host-bash" ||
+      die "Could not enable execution on the host Bash bind mount."
     LIVE_BASH_BIND_OWNED=true
   fi
   LIVE_BASH="/run/omarchy-mbr-installer/host-bash"
@@ -1309,7 +1314,7 @@ run_official_install() {
     :
   else
     local install_rc=$?
-    die "Omarchy 4.6.0 dashboard/installer failed inside arch-chroot (exit code $install_rc)."
+    die "Omarchy 4.6.0 dashboard/installer failed inside arch-chroot (exit code $install_rc)." "$install_rc"
   fi
 }
 perform_installation() {
@@ -2025,6 +2030,10 @@ check_official_runtime() {
       die "The host Bash mountpoint is not a regular file: $INSTALL_WORK_DIR/host-bash"
     : > "$INSTALL_WORK_DIR/host-bash"
     mount --bind "$HOST_BASH" "$INSTALL_WORK_DIR/host-bash" || die "Could not expose the live Bash executable through /run."
+    # /run may be mounted noexec on some ArchISO environments. A plain bind
+    # inherits that restriction, so explicitly enable execution on this bind.
+    mount -o remount,bind,exec "$INSTALL_WORK_DIR/host-bash" ||
+      die "Could not enable execution on the host Bash bind mount."
     LIVE_BASH_BIND_OWNED=true
   fi
   LIVE_BASH="/run/omarchy-mbr-installer/host-bash"
@@ -2859,7 +2868,7 @@ run_official_install() {
     :
   else
     local install_rc=$?
-    die "Omarchy 4.6.0 dashboard/installer failed inside arch-chroot (exit code $install_rc)."
+    die "Omarchy 4.6.0 dashboard/installer failed inside arch-chroot (exit code $install_rc)." "$install_rc"
   fi
 }
 perform_installation() {
