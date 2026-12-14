@@ -1342,7 +1342,11 @@ render() {
   if [[ ${PAGE:-welcome} == partition ]]; then
     frame_line "$GREEN" "SELECT INSTALLATION PARTITION"
     frame_line "$WHITE" "Choose the existing partition for Omarchy 4.6.0."
-    frame_line "$RED" "Selected partition will be split into /boot and encrypted root, then erased."
+    if [[ ${REUSE_BOOT_PARTITION:-false} == true ]]; then
+      frame_line "$RED" "Selected root and verified existing /boot will be reformatted."
+    else
+      frame_line "$RED" "Selected partition will be split into /boot and encrypted root, then erased."
+    fi
     frame_rule
     if (("${#PARTITIONS[@]}" == 0)); then
       frame_line "$RED" "No partitions were detected."
@@ -1422,7 +1426,11 @@ render() {
     frame_line "$WHITE" "Hostname  : ${HOSTNAME:-omarchy}"
     frame_rule
     frame_line "$RED" "WARNING: selected partition WILL BE REPARTITIONED and erased."
-    frame_line "$WHITE" "Its final 2 GiB become /boot; the remainder becomes LUKS2 containing Btrfs."
+    if [[ ${REUSE_BOOT_PARTITION:-false} == true ]]; then
+      frame_line "$WHITE" "Existing /boot: ${BOOT_PARTITION} (${BOOT_FS}); partition boundaries stay unchanged."
+    else
+      frame_line "$WHITE" "Its final 2 GiB become /boot; the remainder becomes LUKS2 containing Btrfs."
+    fi
     frame_line "$WHITE" "Other partitions are not formatted or moved; target disk MBR boot code is replaced."
     frame_line "$WHITE" "${STATUS_MESSAGE:-Review all details carefully.}"
     frame_line "$GREEN" "[Y] CONFIRM     [N] CANCEL"
@@ -1433,7 +1441,7 @@ render() {
     frame_line "$WHITE" "${STATUS_MESSAGE:-Preparing installation...}"
     frame_rule
     frame_line "$WHITE" "Target: ${TARGET_PARTITION:-unset}"
-    frame_line "$WHITE" "New /boot: ${BOOT_PARTITION:-pending} (${BOOT_FS:-unset}, ${BOOT_SIZE_LABEL})"
+    frame_line "$WHITE" "${REUSE_BOOT_PARTITION:-false}" >/dev/null
     frame_line "$WHITE" "Root: LUKS2 containing Btrfs"
     frame_line "$WHITE" "Installer log: $INSTALLER_LOG"
   elif [[ ${PAGE:-welcome} == reboot ]]; then
@@ -2870,7 +2878,11 @@ render() {
   if [[ ${PAGE:-welcome} == partition ]]; then
     frame_line "$GREEN" "SELECT INSTALLATION PARTITION"
     frame_line "$WHITE" "Choose the existing partition for Omarchy 4.6.0."
-    frame_line "$RED" "Selected partition will be split into /boot and encrypted root, then erased."
+    if [[ ${REUSE_BOOT_PARTITION:-false} == true ]]; then
+      frame_line "$RED" "Selected root and verified existing /boot will be reformatted."
+    else
+      frame_line "$RED" "Selected partition will be split into /boot and encrypted root, then erased."
+    fi
     frame_rule
     if (("${#PARTITIONS[@]}" == 0)); then
       frame_line "$RED" "No partitions were detected."
@@ -2950,7 +2962,11 @@ render() {
     frame_line "$WHITE" "Hostname  : ${HOSTNAME:-omarchy}"
     frame_rule
     frame_line "$RED" "WARNING: selected partition WILL BE REPARTITIONED and erased."
-    frame_line "$WHITE" "Its final 2 GiB become /boot; the remainder becomes LUKS2 containing Btrfs."
+    if [[ ${REUSE_BOOT_PARTITION:-false} == true ]]; then
+      frame_line "$WHITE" "Existing /boot: ${BOOT_PARTITION} (${BOOT_FS}); partition boundaries stay unchanged."
+    else
+      frame_line "$WHITE" "Its final 2 GiB become /boot; the remainder becomes LUKS2 containing Btrfs."
+    fi
     frame_line "$WHITE" "Other partitions are not formatted or moved; target disk MBR boot code is replaced."
     frame_line "$WHITE" "${STATUS_MESSAGE:-Review all details carefully.}"
     frame_line "$GREEN" "[Y] CONFIRM     [N] CANCEL"
@@ -2961,7 +2977,7 @@ render() {
     frame_line "$WHITE" "${STATUS_MESSAGE:-Preparing installation...}"
     frame_rule
     frame_line "$WHITE" "Target: ${TARGET_PARTITION:-unset}"
-    frame_line "$WHITE" "New /boot: ${BOOT_PARTITION:-pending} (${BOOT_FS:-unset}, ${BOOT_SIZE_LABEL})"
+    frame_line "$WHITE" "${REUSE_BOOT_PARTITION:-false}" >/dev/null
     frame_line "$WHITE" "Root: LUKS2 containing Btrfs"
     frame_line "$WHITE" "Installer log: $INSTALLER_LOG"
   elif [[ ${PAGE:-welcome} == reboot ]]; then
