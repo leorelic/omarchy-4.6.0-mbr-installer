@@ -464,6 +464,7 @@ check_official_runtime() {
   done
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-iso-install ]] || die "Omarchy 4.6.0 installer runtime is missing from the mounted SquashFS."
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-luks-calibrate ]] || die "Omarchy's LUKS calibration helper is missing."
+  [[ -x $LIVE_ROOT/usr/local/bin/omarchy-release-install-target ]] || die "Omarchy 4.6.0 install-target release helper is missing from the mounted SquashFS."
   [[ -r "$SETUP_FORM" ]] || die "Omarchy 4.6.0 setup form is missing from both supported locations in the mounted SquashFS."
   [[ -r $LIVE_ROOT/usr/share/omarchy-iso/orchestrator/phases_impl.py ]] || die "Omarchy 4.6.0 installation engine is missing from the mounted Omarchy 4.6.0 live SquashFS."
   [[ -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs && -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs.sha256 ]] ||
@@ -1218,6 +1219,10 @@ PY
 
 
 run_official_install() {
+  # The official orchestrator invokes release helpers by command name.
+  # Prefer the exact 4.6.0 live-runtime helpers over the host PATH.
+  export PATH="$LIVE_ROOT/usr/local/bin:$PATH"
+
   # The official 4.6.0 orchestrator uses fixed /usr/share paths. The runtime
   # is mounted read-only under $LIVE_ROOT, so expose those exact directories
   # to host Python without copying or modifying the SquashFS.
@@ -2007,6 +2012,7 @@ check_official_runtime() {
   done
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-iso-install ]] || die "Omarchy 4.6.0 installer runtime is missing from the mounted SquashFS."
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-luks-calibrate ]] || die "Omarchy's LUKS calibration helper is missing."
+  [[ -x $LIVE_ROOT/usr/local/bin/omarchy-release-install-target ]] || die "Omarchy 4.6.0 install-target release helper is missing from the mounted SquashFS."
   [[ -r "$SETUP_FORM" ]] || die "Omarchy 4.6.0 setup form is missing from both supported locations in the mounted SquashFS."
   [[ -r $LIVE_ROOT/usr/share/omarchy-iso/orchestrator/phases_impl.py ]] || die "Omarchy 4.6.0 installation engine is missing."
   [[ -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs && -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs.sha256 ]] ||
@@ -2743,6 +2749,10 @@ PY
 
 
 run_official_install() {
+  # The official orchestrator invokes release helpers by command name.
+  # Prefer the exact 4.6.0 live-runtime helpers over the host PATH.
+  export PATH="$LIVE_ROOT/usr/local/bin:$PATH"
+
   export OMARCHY_PATH="/usr/share/omarchy"
   export OMARCHY_INSTALL="/usr/share/omarchy/install"
   if [[ -r $LIVE_ROOT/root/omarchy_mirror ]]; then export OMARCHY_MIRROR="$(cat "$LIVE_ROOT/root/omarchy_mirror")"; fi
