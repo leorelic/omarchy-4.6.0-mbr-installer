@@ -30,6 +30,10 @@ if $TTY_OK; then
 fi
 
 cleanup() {
+  unset PASSWORD PASSWORD_CONFIRM PASSWORD_HASH
+  if [[ -n ${INSTALL_WORK_DIR:-} ]]; then
+    rm -rf "$INSTALL_WORK_DIR"
+  fi
   if $ALT_SCREEN; then
     printf '\033[0m\033[?25h\033[?1049l'
   fi
@@ -95,15 +99,35 @@ frame_rule() {
   printf '%s%s├%s┤%s\n' "$pad" "$RED" "$(repeat_char '─' "$((BOX_W - 2))")" "$RESET"
 }
 
-# Keyboard choices mirror the English-first layouts in Omarchy 4.6.0 setup-form.sh.
-KEYBOARD_LABELS=("English (US)" "English (UK)" "English (US, Dvorak)" "English (US, Colemak)" "German" "German (Switzerland)" "French" "French (Canada)" "Spanish" "Spanish (Latin American)" "Italian" "Portuguese" "Portuguese (Brazil)" "Dutch" "Belgian" "Danish" "Finnish" "Norwegian" "Swedish" "Polish" "Czech" "Slovak" "Hungarian" "Romanian" "Croatian" "Serbian" "Greek" "Turkish" "Russian" "Ukrainian" "Hebrew" "Japanese" "Korean" "Chinese (Simplified, Pinyin)")
-KEYBOARD_MAPS=("us" "uk" "dvorak" "colemak" "de-latin1" "de_CH-latin1" "fr-latin1" "cf" "es" "la-latin1" "it" "pt-latin1" "br-abnt2" "nl" "be-latin1" "dk-latin1" "fi" "no-latin1" "sv-latin1" "pl" "cz" "sk-qwertz" "hu" "ro" "croat" "sr-latin" "gr" "trq" "ru" "ua" "il" "jp106" "us" "us")
+# Load the exact keyboard labels, console maps and input-method metadata from Omarchy 4.6.0.
+OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
+if [[ -r /usr/share/omarchy-iso/setup-form.sh ]]; then
+  # shellcheck disable=SC1091
+  source /usr/share/omarchy-iso/setup-form.sh
+fi
+KEYBOARD_LABELS=()
+KEYBOARD_MAPS=()
+KEYBOARD_INPUT_METHODS=()
+KEYBOARD_XKB_LAYOUTS=()
+if [[ -n ${OMARCHY_KEYBOARD_LAYOUTS:-} ]]; then
+  while IFS='|' read -r label keymap input_method xkb_layout; do
+    [[ -n $label && -n $keymap ]] || continue
+    KEYBOARD_LABELS+=("$label")
+    KEYBOARD_MAPS+=("$keymap")
+    KEYBOARD_INPUT_METHODS+=("${input_method:-none}")
+    KEYBOARD_XKB_LAYOUTS+=("$xkb_layout")
+  done <<<"$OMARCHY_KEYBOARD_LAYOUTS"
+fi
 ALL_TIMEZONES=()
 TIMEZONE_MATCHES=()
 TIMEZONE_FILTER=""
 KEYBOARD_MATCH_LABELS=()
 KEYBOARD_MATCH_MAPS=()
+KEYBOARD_MATCH_INPUT_METHODS=()
+KEYBOARD_MATCH_XKB_LAYOUTS=()
 KEYBOARD_FILTER=""
+KEYBOARD_INPUT_METHOD="none"
+KEYBOARD_XKB_LAYOUT=""
 
 filter_timezones() {
   local zone
@@ -120,11 +144,15 @@ filter_keyboards() {
   local i label
   KEYBOARD_MATCH_LABELS=()
   KEYBOARD_MATCH_MAPS=()
+  KEYBOARD_MATCH_INPUT_METHODS=()
+  KEYBOARD_MATCH_XKB_LAYOUTS=()
   for i in "${!KEYBOARD_LABELS[@]}"; do
     label=${KEYBOARD_LABELS[i]}
     if [[ -z $KEYBOARD_FILTER || ${label,,} == *${KEYBOARD_FILTER,,}* ]]; then
       KEYBOARD_MATCH_LABELS+=("$label")
       KEYBOARD_MATCH_MAPS+=("${KEYBOARD_MAPS[i]}")
+      KEYBOARD_MATCH_INPUT_METHODS+=("${KEYBOARD_INPUT_METHODS[i]}")
+      KEYBOARD_MATCH_XKB_LAYOUTS+=("${KEYBOARD_XKB_LAYOUTS[i]}")
     fi
   done
 }
@@ -155,6 +183,12 @@ read_secret_stars() {
 # Omarchy 4.6.0 hostname convention: username + normalized DMI maker/model.
 generate_omarchy_hostname() {
   local user=${1:0:30} vendor="" model="" maker="" first=""
+  if declare -F omarchy_generate_hostname >/dev/null 2>&1; then
+    username=$user
+    omarchy_generate_hostname
+    printf '%s\n' "$hostname"
+    return 0
+  fi
   local -a words=()
   if [[ -r /sys/class/dmi/id/sys_vendor ]]; then
     vendor=$(</sys/class/dmi/id/sys_vendor)
@@ -225,14 +259,14 @@ PASSWORD_HASH=""
 
 disk_for_source() {
   local source=$1 type parent backing
-  source=\${source%%\\[*}
+  source=${source%%\[*}
   [[ -b $source ]] || return 1
   type=$(lsblk -dnro TYPE "$source" 2>/dev/null | head -n1)
   case "$type" in
-    disk) printf '%s\\n' "$source"; return 0 ;;
+    disk) printf '%s\n' "$source"; return 0 ;;
     part)
       parent=$(lsblk -dnro PKNAME "$source" 2>/dev/null | head -n1)
-      [[ -n $parent ]] && printf '/dev/%s\\n' "$parent"
+      [[ -n $parent ]] && printf '/dev/%s\n' "$parent"
       return 0
       ;;
     loop)
@@ -243,9 +277,9 @@ disk_for_source() {
       type=$(lsblk -dnro TYPE "$source" 2>/dev/null | head -n1)
       if [[ $type == part ]]; then
         parent=$(lsblk -dnro PKNAME "$source" 2>/dev/null | head -n1)
-        [[ -n $parent ]] && printf '/dev/%s\\n' "$parent"
+        [[ -n $parent ]] && printf '/dev/%s\n' "$parent"
       elif [[ $type == disk ]]; then
-        printf '%s\\n' "$source"
+        printf '%s\n' "$source"
       else
         return 1
       fi
@@ -272,7 +306,7 @@ check_official_runtime() {
   [[ -s /run/archiso/bootmnt/arch/x86_64/omarchy-root.sfs ]] || die "Omarchy's root image is not available from the booted ISO."
 
   version=$(pacman -Q omarchy 2>/dev/null | awk '{print $2}' | cut -d- -f1)
-  [[ $version == "4.6.0" ]] || die "Expected Omarchy 4.6.0 live media; detected package version: \${version:-unknown}."
+  [[ $version == "4.6.0" ]] || die "Expected Omarchy 4.6.0 live media; detected package version: ${version:-unknown}."
   [[ $(uname -m) == "x86_64" ]] || die "This MBR installer currently supports x86_64 only."
 
   SCRIPT_SOURCE_DISK=$(disk_for_source "$(findmnt -no SOURCE -T "$SCRIPT_DIR" 2>/dev/null | head -n1)" || true)
@@ -286,7 +320,7 @@ prepare_partition_plan() {
   [[ $TARGET_DISK != "unknown" && -b $TARGET_DISK ]] || die "Could not identify the parent disk for $TARGET_PARTITION."
   [[ $(lsblk -dnro TYPE "$TARGET_PARTITION" 2>/dev/null) == "part" ]] || die "The selected target is not a normal disk partition."
   pttype=$(lsblk -dnro PTTYPE "$TARGET_DISK" 2>/dev/null | head -n1)
-  [[ $pttype == "dos" || $pttype == "msdos" ]] || die "The target disk must use an MBR/DOS partition table; detected: \${pttype:-unknown}."
+  [[ $pttype == "dos" || $pttype == "msdos" ]] || die "The target disk must use an MBR/DOS partition table; detected: ${pttype:-unknown}."
 
   read -r rm tran < <(lsblk -dnro RM,TRAN "$TARGET_DISK" 2>/dev/null)
   [[ $rm != "1" && $tran != "usb" ]] || die "The selected target is on a removable/USB disk. Choose the internal installation disk instead."
@@ -310,8 +344,8 @@ prepare_partition_plan() {
   target_line=$(awk -F: -v n="$TARGET_PART_NUM" '$1 == n {print $2 ":" $3}' <<<"$table")
   [[ -n $target_line ]] || die "The selected partition was not found in the disk's partition table."
   IFS=: read -r TARGET_START TARGET_END <<<"$target_line"
-  TARGET_START=\${TARGET_START%s}
-  TARGET_END=\${TARGET_END%s}
+  TARGET_START=${TARGET_START%s}
+  TARGET_END=${TARGET_END%s}
   [[ $TARGET_START =~ ^[0-9]+$ && $TARGET_END =~ ^[0-9]+$ ]] || die "Could not read the selected partition's sector boundaries."
 
   TARGET_SECTOR_SIZE=$(blockdev --getss "$TARGET_DISK")
@@ -360,9 +394,9 @@ prepare_partition_plan() {
   [[ -n $BOOT_PART_NUM ]] || die "Could not reserve an MBR partition-table entry for /boot."
 
   if [[ $TARGET_DISK =~ [0-9]$ ]]; then
-    BOOT_PARTITION="\${TARGET_DISK}p\${BOOT_PART_NUM}"
+    BOOT_PARTITION="${TARGET_DISK}p${BOOT_PART_NUM}"
   else
-    BOOT_PARTITION="\${TARGET_DISK}\${BOOT_PART_NUM}"
+    BOOT_PARTITION="${TARGET_DISK}${BOOT_PART_NUM}"
   fi
   ROOT_SIZE_LABEL=$(awk -v b="$root_bytes" 'BEGIN {printf "%.1f GiB", b/1024/1024/1024}')
 }
@@ -385,12 +419,12 @@ create_partition_layout() {
 
   STATUS_MESSAGE="Resizing only $TARGET_PARTITION and creating the new $BOOT_FS /boot partition..."
   render
-  if ! parted -s "$TARGET_DISK" unit s resizepart "$TARGET_PART_NUM" "\${ROOT_END}s"; then
+  if ! parted -s "$TARGET_DISK" unit s resizepart "$TARGET_PART_NUM" "${ROOT_END}s"; then
     sfdisk --force "$TARGET_DISK" <"$backup" >/dev/null 2>&1 || true
     partprobe "$TARGET_DISK" >/dev/null 2>&1 || true
     die "Could not safely shorten the selected partition. No filesystem has been formatted."
   fi
-  if ! parted -s "$TARGET_DISK" unit s mkpart "$BOOT_PART_KIND" "$BOOT_FS" "\${BOOT_START}s" "\${BOOT_END}s"; then
+  if ! parted -s "$TARGET_DISK" unit s mkpart "$BOOT_PART_KIND" "$BOOT_FS" "${BOOT_START}s" "${BOOT_END}s"; then
     sfdisk --force "$TARGET_DISK" <"$backup" >/dev/null 2>&1 || true
     partprobe "$TARGET_DISK" >/dev/null 2>&1 || true
     udevadm settle >/dev/null 2>&1 || true
@@ -446,8 +480,8 @@ write_official_install_config() {
   if [[ -r /usr/share/omarchy-iso/package-targets ]]; then
     # shellcheck disable=SC1091
     source /usr/share/omarchy-iso/package-targets
-    runtime_package=\${OMARCHY_RUNTIME_PACKAGE:-$runtime_package}
-    settings_package=\${OMARCHY_SETTINGS_PACKAGE:-$settings_package}
+    runtime_package=${OMARCHY_RUNTIME_PACKAGE:-$runtime_package}
+    settings_package=${OMARCHY_SETTINGS_PACKAGE:-$settings_package}
   fi
 
   PASSWORD_HASH=$(printf '%s' "$PASSWORD" | openssl passwd -6 -stdin)
@@ -460,8 +494,8 @@ write_official_install_config() {
     --arg hostname "$HOSTNAME" \
     --arg timezone "$TIMEZONE" \
     --arg keyboard "$KEYBOARD_MAP" \
-    --arg input_method "\${KEYBOARD_INPUT_METHOD:-none}" \
-    --arg xkb_layout "\${KEYBOARD_XKB_LAYOUT:-}" \
+    --arg input_method "${KEYBOARD_INPUT_METHOD:-none}" \
+    --arg xkb_layout "${KEYBOARD_XKB_LAYOUT:-}" \
     --arg boot "$BOOT_PARTITION" \
     --arg root "$TARGET_PARTITION" \
     --arg luks_uuid "$LUKS_UUID" \
@@ -845,8 +879,8 @@ render() {
   elif [[ ${PAGE:-welcome} == summary ]]; then
     frame_line "$GREEN" "REVIEW INSTALLATION"
     frame_line "$WHITE" "Partition : ${TARGET_PARTITION:-unset} (${TARGET_SIZE:-?}, current: ${TARGET_FS:-unknown})"
-    frame_line "$WHITE" "Boot      : ${BOOT_FS:-unset} /boot partition"
-    frame_line "$WHITE" "Root      : LUKS2 container with Btrfs inside"
+    frame_line "$WHITE" "Boot      : ${BOOT_PARTITION:-pending} (${BOOT_SIZE_LABEL} ${BOOT_FS:-unset})"
+    frame_line "$WHITE" "Root      : ${ROOT_SIZE_LABEL} (LUKS2 containing Btrfs)"
     frame_line "$WHITE" "Subvols   : @, @home, @log, @pkg"
     frame_line "$WHITE" "Drive     : ${TARGET_DISK:-unknown}"
     frame_line "$WHITE" "Bootloader: ${BOOTLOADER:-unset}"
@@ -858,8 +892,8 @@ render() {
     frame_line "$WHITE" "Hostname  : ${HOSTNAME:-omarchy}"
     frame_rule
     frame_line "$RED" "WARNING: selected partition WILL BE REPARTITIONED and erased."
-    frame_line "$WHITE" "A separate /boot and encrypted Btrfs root will be created."
-    frame_line "$WHITE" "All other partitions will be left untouched."
+    frame_line "$WHITE" "Its final 2 GiB become /boot; the remainder becomes LUKS2 containing Btrfs."
+    frame_line "$WHITE" "Other partitions are not formatted or moved; target disk MBR boot code is replaced."
     frame_line "$WHITE" "${STATUS_MESSAGE:-Review all details carefully.}"
     frame_line "$GREEN" "[Y] CONFIRM     [N] CANCEL"
   elif [[ ${PAGE:-welcome} == progress ]]; then
@@ -874,6 +908,13 @@ render() {
     frame_rule
     frame_line "$GREEN" "Remove the installer USB and reboot the computer."
     frame_line "$WHITE" "Press Enter when you are ready to reboot."
+  elif [[ ${PAGE:-welcome} == error ]]; then
+    frame_line "$RED" "INSTALLATION FAILED"
+    frame_line "$WHITE" "${STATUS_MESSAGE:-The installation did not complete.}"
+    frame_rule
+    frame_line "$WHITE" "Log: /var/log/omarchy-install.log"
+    frame_line "$WHITE" "Do not assume the target is bootable."
+    frame_line "$WHITE" "A Limine fallback may have been restored after a GRUB failure."
   else
     frame_line "$GREEN" "SYSTEM OVERVIEW"
     frame_line "$WHITE" "ISO       $ISO"
@@ -968,6 +1009,9 @@ if $TTY_OK; then
             2) BOOTLOADER="GRUB"; BOOT_FS="ext4";;
             *) STATUS_MESSAGE="Invalid bootloader choice."; render; read -r -p "Press Enter to exit..." _ </dev/tty; exit 2;;
           esac
+          check_official_runtime
+          prepare_partition_plan
+          set_stage 4 " OK " "Omarchy 4.6.0 engine found; MBR layout passed safety checks."
           PAGE=username
           STATUS_MESSAGE="Enter a username."
           render
@@ -1020,6 +1064,8 @@ if $TTY_OK; then
                 if [[ $selection =~ ^[0-9]+$ ]] && (( selection >= 1 && selection <= ${#KEYBOARD_MATCH_LABELS[@]} )); then
                   KEYBOARD_LABEL=${KEYBOARD_MATCH_LABELS[selection-1]}
                   KEYBOARD_MAP=${KEYBOARD_MATCH_MAPS[selection-1]}
+                  KEYBOARD_INPUT_METHOD=${KEYBOARD_MATCH_INPUT_METHODS[selection-1]}
+                  KEYBOARD_XKB_LAYOUT=${KEYBOARD_MATCH_XKB_LAYOUTS[selection-1]}
                   break
                 fi
                 STATUS_MESSAGE="Invalid keyboard selection. Search or choose a listed number."
@@ -1069,14 +1115,24 @@ if $TTY_OK; then
           render
           printf '\nConfirm installation? [y/N]: '
           IFS= read -r confirm </dev/tty
-          unset PASSWORD
           if [[ ${confirm,,} == y || ${confirm,,} == yes ]]; then
-            STATUS_MESSAGE="Confirmed, but the installation engine is not connected yet. No disks were changed."
-            render
-            printf '\n\033[?25h'
-            read -r -p "Press Enter to exit safely... " _ </dev/tty
-            exit 2
+            if perform_installation; then
+              PAGE=reboot
+              STATUS_MESSAGE="Installation complete. The target is ready to boot."
+              render
+              printf '\n\033[?25h'
+              read -r -p "Press Enter to return to the shell... " _ </dev/tty
+              exit 0
+            else
+              PAGE=error
+              STATUS_MESSAGE="Installation failed. Review /var/log/omarchy-install.log before rebooting."
+              render
+              printf '\n\033[?25h'
+              read -r -p "Press Enter to return to the shell... " _ </dev/tty
+              exit 1
+            fi
           fi
+          unset PASSWORD PASSWORD_CONFIRM
           STATUS_MESSAGE="Cancelled. No disks were changed."
           render
           printf '\n\033[?25h'
