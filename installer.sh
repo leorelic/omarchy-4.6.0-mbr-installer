@@ -632,7 +632,7 @@ create_partition_layout() {
     }
     END {
       if (found != 1) exit 5
-      printf "%s : start=%s, size=%s, type=%s\\n", newpart, boot_start, boot_size, boot_type
+      printf "%s : start=%s, size=%s, type=%s\n", newpart, boot_start, boot_size, boot_type
     }
   ' "$backup" >"$plan"; then
     die "Could not construct an unambiguous MBR partition-table plan. No disk changes have been made."
@@ -1088,8 +1088,8 @@ from pathlib import Path
 import sys
 
 source = Path(sys.argv[1]).read_text()
-old_progress = "POS=10                 # position, per-mille, monotonic\\nPROGRESS_PM=10\\n"
-new_progress = "POS=350                # continue custom installer progress at 35%\\nPROGRESS_PM=350\\n"
+old_progress = "POS=10                 # position, per-mille, monotonic\nPROGRESS_PM=10\n"
+new_progress = "POS=350                # continue custom installer progress at 35%\nPROGRESS_PM=350\n"
 if source.count(old_progress) != 1:
     raise SystemExit("Pinned Omarchy dashboard progress initialization did not match")
 source = source.replace(old_progress, new_progress, 1)
@@ -1115,9 +1115,9 @@ new_render = r'''render_xp_progress() {
   bar_row=$((rows - 2))
   (( label_row < 1 )) && label_row=1
   (( bar_row < 1 )) && bar_row=1
-  printf '\\033[%d;%dH\\033[2K\\033[1;33m%s\\033[0m' "$label_row" "$label_col" "$label"
-  printf '\\033[%d;%dH\\033[2K' "$bar_row" "$left"
-  printf '\\033[43m%*s\\033[100m%*s\\033[0m' "$filled" '' "$((width - filled))" ''
+  printf '\033[%d;%dH\033[2K\033[1;33m%s\033[0m' "$label_row" "$label_col" "$label"
+  printf '\033[%d;%dH\033[2K' "$bar_row" "$left"
+  printf '\033[43m%*s\033[100m%*s\033[0m' "$filled" '' "$((width - filled))" ''
 }
 
 render_dynamic() {
