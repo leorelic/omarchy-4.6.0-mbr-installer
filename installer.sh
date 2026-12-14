@@ -102,7 +102,7 @@ cleanup() {
   # Never recursively delete a directory that contains a mount. Only remove
   # known empty mountpoint directories after every owned mount is gone.
   if [[ -n ${INSTALL_WORK_DIR:-} ]] && ! has_mounts_at_or_below "$INSTALL_WORK_DIR"; then
-    rmdir "$INSTALL_WORK_DIR/iso" "$INSTALL_WORK_DIR/btrfs-top" "$INSTALL_WORK_DIR" 2>/dev/null || true
+    rmdir "$INSTALL_WORK_DIR/iso" "$INSTALL_WORK_DIR/btrfs-top" "$INSTALL_WORK_DIR/target" "$INSTALL_WORK_DIR" 2>/dev/null || true
   elif [[ -n ${INSTALL_WORK_DIR:-} ]]; then
     printf 'WARNING: mounts remain under %s; preserving that directory.\n' "$INSTALL_WORK_DIR" >&2
   fi
