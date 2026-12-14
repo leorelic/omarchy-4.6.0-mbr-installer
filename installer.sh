@@ -39,12 +39,16 @@ trap cleanup EXIT INT TERM
 TERM_COLS=80
 TERM_ROWS=24
 if $TTY_OK; then
-  read -r TERM_ROWS TERM_COLS < <(stty size </dev/tty 2>/dev/null || echo "24 80")
+  # stty prints "rows columns"; IFS is intentionally restricted globally,
+  # so set it locally here to ensure both values are read correctly.
+  IFS=' ' read -r TERM_ROWS TERM_COLS < <(stty size </dev/tty 2>/dev/null || printf '24 80\\n')
 fi
-(( TERM_COLS < 70 )) && TERM_COLS=70
-(( TERM_ROWS < 20 )) && TERM_ROWS=20
-BOX_W=$((TERM_COLS - 4))
+[[ "$TERM_COLS" =~ ^[0-9]+$ ]] || TERM_COLS=80
+[[ "$TERM_ROWS" =~ ^[0-9]+$ ]] || TERM_ROWS=24
+# Fit the frame to the real terminal width, keeping it horizontally centered.
+BOX_W=$((TERM_COLS - 2))
 (( BOX_W > 96 )) && BOX_W=96
+(( BOX_W < 50 )) && BOX_W=$((TERM_COLS > 4 ? TERM_COLS - 2 : TERM_COLS))
 INNER_W=$((BOX_W - 4))
 
 BOOT_MODE="Legacy BIOS"
