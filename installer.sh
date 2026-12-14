@@ -36,8 +36,10 @@ cleanup() {
       umount "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1 || true
     fi
     if [[ ${INSTALL_SUCCESS:-false} != true ]]; then
-      umount -R "${TARGET_MOUNT:-/mnt}" >/dev/null 2>&1 || true
-      if [[ -e ${ROOT_MAPPER:-/dev/mapper/omarchy_root} ]]; then
+      if [[ ${TARGET_MOUNT_OWNED:-false} == true ]]; then
+        umount -R "${TARGET_MOUNT:-/mnt}" >/dev/null 2>&1 || true
+      fi
+      if [[ ${ROOT_MAPPER_OWNED:-false} == true && -e ${ROOT_MAPPER:-/dev/mapper/omarchy_root} ]]; then
         cryptsetup close omarchy_root >/dev/null 2>&1 || true
       fi
     fi
@@ -237,6 +239,8 @@ generate_omarchy_hostname() {
 INSTALL_WORK_DIR="/run/omarchy-mbr-installer"
 BACKUP_DIR="/var/log/omarchy-mbr-installer"
 INSTALL_SUCCESS=false
+TARGET_MOUNT_OWNED=false
+ROOT_MAPPER_OWNED=false
 INSTALL_CONFIG="$INSTALL_WORK_DIR/user_configuration.json"
 INSTALL_CREDS="$INSTALL_WORK_DIR/user_credentials.json"
 INSTALL_RUNNER="$INSTALL_WORK_DIR/run_official_installer.py"
@@ -534,6 +538,7 @@ format_and_mount_target() {
   if ! printf '%s' "$PASSWORD" | cryptsetup open --key-file=- --persistent --allow-discards --perf-no_read_workqueue "$TARGET_PARTITION" omarchy_root >>"$INSTALL_LOG" 2>&1; then
     die "Could not open the new LUKS2 container with the installation password."
   fi
+  ROOT_MAPPER_OWNED=true
   LUKS_UUID=$(cryptsetup luksUUID "$TARGET_PARTITION" 2>>"$INSTALL_LOG") ||
     die "Could not read the new LUKS UUID."
   [[ -n $LUKS_UUID ]] || die "Could not read the new LUKS UUID."
@@ -550,6 +555,7 @@ format_and_mount_target() {
   mkdir -p "$TARGET_MOUNT" || die "Could not create the target mountpoint."
   mount -o noatime,compress=zstd:1,subvol=@ "$ROOT_MAPPER" "$TARGET_MOUNT" >>"$INSTALL_LOG" 2>&1 ||
     die "Could not mount the @ root subvolume."
+  TARGET_MOUNT_OWNED=true
   mkdir -p "$TARGET_MOUNT/home" "$TARGET_MOUNT/var/log" "$TARGET_MOUNT/var/cache/pacman/pkg" "$TARGET_MOUNT/boot" ||
     die "Could not create Omarchy's target mount directories."
   mount -o noatime,compress=zstd:1,subvol=@home "$ROOT_MAPPER" "$TARGET_MOUNT/home" >>"$INSTALL_LOG" 2>&1 ||
@@ -783,9 +789,6 @@ if bootloader == "GRUB":
     luks_uuid = os.environ["OMARCHY_LUKS_UUID"]
     mbr_backup = os.environ["OMARCHY_MBR_BACKUP"]
     backup_sectors = int(os.environ.get("OMARCHY_MBR_BACKUP_SECTORS", "1"))
-    disk_fstypes = subprocess.run(
-        ["lsblk", "-nrpo", "FSTYPE", disk], capture_output=True, text=True, check=True
-    ).stdout.lower().split()
     try:
         if not (target / "usr/bin/grub-install").is_file() or not (target / "usr/bin/os-prober").is_file():
             subprocess.run(
