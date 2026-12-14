@@ -47,9 +47,10 @@ cleanup() {
   done
   if $TTY_OK; then stty echo </dev/tty 2>/dev/null || true; fi
   if [[ -n ${LIVE_ROOT:-} && -d $LIVE_ROOT ]]; then
-    for mp in "$LIVE_ROOT/var/log" "$LIVE_ROOT/mnt"; do
+    for mp in "$LIVE_ROOT/var/log"; do
       if findmnt -rn -M "$mp" >/dev/null 2>&1; then umount "$mp" >/dev/null 2>&1 || true; fi
     done
+    if findmnt -rn -M "$LIVE_ROOT/mnt" >/dev/null 2>&1; then umount -R "$LIVE_ROOT/mnt" >/dev/null 2>&1 || true; fi
   fi
   if [[ -n ${INSTALL_WORK_DIR:-} ]]; then
     if findmnt -rn -M "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1; then
@@ -1006,11 +1007,10 @@ run_official_install() {
 
   write_official_runner
   touch "$INSTALL_LOG" || die "Could not create the Omarchy installation log."
-  mkdir -p /run/omarchy-install "$LIVE_ROOT/run/omarchy-mbr-installer" "$LIVE_ROOT/run/omarchy-install" ||
-    die "Could not create the Omarchy runtime state directories."
+  mkdir -p /run/omarchy-install || die "Could not create the Omarchy runtime state directory."
   # arch-chroot exposes host /run, /dev, /proc and /sys. Bind the prepared target
   # and persistent log; the runner/config/ISO remain available through shared /run.
-  mount --bind "$TARGET_MOUNT" "$LIVE_ROOT/mnt" || die "Could not expose the prepared target to Omarchy's runtime."
+  mount --rbind "$TARGET_MOUNT" "$LIVE_ROOT/mnt" || die "Could not expose the prepared target and its submounts to Omarchy's runtime."
   mount --bind /var/log "$LIVE_ROOT/var/log" || die "Could not expose the installer log directory to Omarchy's runtime."
   arch-chroot "$LIVE_ROOT" /usr/local/bin/omarchy-install-dashboard \
     "$INSTALL_LOG" "$INSTALL_STATE" -- /usr/bin/python3 /run/omarchy-mbr-installer/run_official_installer.py
