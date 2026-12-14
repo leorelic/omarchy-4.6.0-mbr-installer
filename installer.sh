@@ -474,6 +474,13 @@ verify_install_media() {
     die "Omarchy's root-image or package-mirror verification failed. No partitions have been changed. See $INSTALL_LOG."
   fi
 }
+restore_partition_table_backup() {
+  local disk=$1 backup=$2 log_file=$3
+  sfdisk --force "$disk" <"$backup" >>"$log_file" 2>&1 || return 1
+  partprobe "$disk" >>"$log_file" 2>&1 || true
+  udevadm settle >>"$log_file" 2>&1 || true
+}
+
 create_partition_layout() {
   local backup="$BACKUP_DIR/partition-table.before"
   local mbr_backup="$BACKUP_DIR/mbr.before"
@@ -488,36 +495,35 @@ create_partition_layout() {
   STATUS_MESSAGE="Resizing only $TARGET_PARTITION and creating the new $BOOT_FS /boot partition..."
   render
   if ! parted -s "$TARGET_DISK" unit s resizepart "$TARGET_PART_NUM" "${ROOT_END}s" >>"$INSTALL_LOG" 2>&1; then
-    sfdisk --force "$TARGET_DISK" <"$backup" >>"$INSTALL_LOG" 2>&1 || true
-    partprobe "$TARGET_DISK" >>"$INSTALL_LOG" 2>&1 || true
-    die "Could not safely shorten the selected partition. No filesystem has been formatted."
+    restore_partition_table_backup "$TARGET_DISK" "$backup" "$INSTALL_LOG" || true
+    die "Could not safely shorten the selected partition. No filesystem has been formatted; the original partition-table backup is at $backup."
   fi
   parted_fs=${BOOT_FS,,}
   if ! parted -s "$TARGET_DISK" unit s mkpart "$BOOT_PART_KIND" "$parted_fs" "${BOOT_START}s" "${BOOT_END}s" >>"$INSTALL_LOG" 2>&1; then
-    sfdisk --force "$TARGET_DISK" <"$backup" >>"$INSTALL_LOG" 2>&1 || true
-    partprobe "$TARGET_DISK" >>"$INSTALL_LOG" 2>&1 || true
-    udevadm settle >>"$INSTALL_LOG" 2>&1 || true
-    die "Could not create the new /boot partition. The original partition table was restored where possible."
+    restore_partition_table_backup "$TARGET_DISK" "$backup" "$INSTALL_LOG" || true
+    die "Could not create the new /boot partition. The original partition-table backup is at $backup."
   fi
   if ! partprobe "$TARGET_DISK" >>"$INSTALL_LOG" 2>&1; then
-    sfdisk --force "$TARGET_DISK" <"$backup" >>"$INSTALL_LOG" 2>&1 || true
-    partprobe "$TARGET_DISK" >>"$INSTALL_LOG" 2>&1 || true
-    udevadm settle >>"$INSTALL_LOG" 2>&1 || true
-    die "The kernel could not reload the new partition table. The original table was restored where possible; reboot the live USB."
+    restore_partition_table_backup "$TARGET_DISK" "$backup" "$INSTALL_LOG" || true
+    die "The kernel could not reload the new partition table. The original partition-table backup is at $backup; reboot the live USB only after reviewing the disk state."
   fi
-  udevadm settle >>"$INSTALL_LOG" 2>&1 || die "udevadm could not settle after partition creation."
+  if ! udevadm settle >>"$INSTALL_LOG" 2>&1; then
+    restore_partition_table_backup "$TARGET_DISK" "$backup" "$INSTALL_LOG" || true
+    die "udevadm could not settle after partition creation. The original partition-table backup is at $backup."
+  fi
 
   actual_line=$(parted -m -s "$TARGET_DISK" unit s print 2>>"$INSTALL_LOG" |
     awk -F: -v s="${BOOT_START}s" '$2 == s {print $1 ":" $3}') || true
-  [[ -n $actual_line ]] || die "The new /boot partition was not found after the partition-table update."
+  if [[ -z $actual_line ]]; then
+    restore_partition_table_backup "$TARGET_DISK" "$backup" "$INSTALL_LOG" || true
+    die "The new /boot partition was not found. The original partition-table backup is at $backup."
+  fi
   IFS=: read -r actual_num actual_end <<<"$actual_line"
   actual_root_end=$(parted -m -s "$TARGET_DISK" unit s print 2>>"$INSTALL_LOG" |
     awk -F: -v n="$TARGET_PART_NUM" '$1 == n {print $3}') || true
   if [[ $actual_end != "${BOOT_END}s" || $actual_root_end != "${ROOT_END}s" ]]; then
-    sfdisk --force "$TARGET_DISK" <"$backup" >>"$INSTALL_LOG" 2>&1 || true
-    partprobe "$TARGET_DISK" >>"$INSTALL_LOG" 2>&1 || true
-    udevadm settle >>"$INSTALL_LOG" 2>&1 || true
-    die "The partition editor did not create the exact planned boundaries. The original partition table was restored where possible."
+    restore_partition_table_backup "$TARGET_DISK" "$backup" "$INSTALL_LOG" || true
+    die "The partition editor did not create the exact planned boundaries. The original partition-table backup is at $backup."
   fi
 
   BOOT_PART_NUM=$actual_num
@@ -526,8 +532,10 @@ create_partition_layout() {
   else
     BOOT_PARTITION="${TARGET_DISK}${BOOT_PART_NUM}"
   fi
-  [[ -b $TARGET_PARTITION && -b $BOOT_PARTITION ]] ||
-    die "The new partition device nodes did not appear. Reboot the live USB; do not rerun formatting commands."
+  if [[ ! -b $TARGET_PARTITION || ! -b $BOOT_PARTITION ]]; then
+    restore_partition_table_backup "$TARGET_DISK" "$backup" "$INSTALL_LOG" || true
+    die "The new partition device nodes did not appear. The original partition-table backup is at $backup; reboot the live USB before retrying."
+  fi
 }
 format_and_mount_target() {
   local top="/run/omarchy-mbr-installer/btrfs-top"
