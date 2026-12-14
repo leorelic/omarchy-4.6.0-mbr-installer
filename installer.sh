@@ -698,8 +698,8 @@ if bootloader == "GRUB":
     def finalize_limine_for_grub(ctx):
         real_run = subprocess.run
 
-        def run_without_limine_mbr(args, *run_args, **run_kwargs):
-            command = args if isinstance(args, (list, tuple)) else run_kwargs.get("args")
+        def run_without_limine_mbr(*run_args, **run_kwargs):
+            command = run_args[0] if run_args else run_kwargs.get("args")
             if (
                 isinstance(command, (list, tuple))
                 and len(command) >= 3
@@ -709,7 +709,7 @@ if bootloader == "GRUB":
             ):
                 print("Skipping Limine MBR installation; GRUB was selected.")
                 return subprocess.CompletedProcess(command, 0)
-            return real_run(args, *run_args, **run_kwargs)
+            return real_run(*run_args, **run_kwargs)
 
         subprocess.run = run_without_limine_mbr
         try:
