@@ -1190,45 +1190,6 @@ sys.exit(0)
 PY
   chmod 700 "$INSTALL_RUNNER" || die "Could not secure the temporary Omarchy installation runner."
 }
-prepare_progress_dashboard() {
-  local source="$LIVE_ROOT/usr/local/bin/omarchy-install-dashboard"
-  local destination="$INSTALL_WORK_DIR/omarchy-install-dashboard"
-  python3 - "$source" "$destination" <<'PY'
-from pathlib import Path
-import sys
-
-source = Path(sys.argv[1]).read_text()
-old_progress = "POS=10                 # position, per-mille, monotonic\nPROGRESS_PM=10\n"
-new_progress = "POS=350                # continue custom installer progress at 35%\nPROGRESS_PM=350\n"
-if source.count(old_progress) != 1:
-    raise SystemExit("Pinned Omarchy dashboard progress initialization did not match")
-source = source.replace(old_progress, new_progress, 1)
-old_render = '''render_dynamic() {
-  progress_icon_frame "$LAST_PM" "" "$(t progress.tipLine "$(current_tip)")"
-}'''
-new_render = r'''render_xp_progress() {
-  local rows cols percent width filled left label label_col label_row bar_row
-  read -r rows cols <<<"$(term_size)"
-  [[ $rows =~ ^[0-9]+$ ]] || rows=24
-  [[ $cols =~ ^[0-9]+$ ]] || cols=80
-  percent=$((LAST_PM / 10))
-  (( percent > 99 )) && percent=99
-  label="Installation Progress - ${percent}%"
-  label_col=$(( (cols - ${#label}) / 2 + 1 ))
-  (( label_col < 1 )) && label_col=1
-  width=$((cols - 10))
-  (( width > 64 )) && width=64
-  (( width < 16 )) && width=16
-  left=$(( (cols - width) / 2 + 1 ))
-  filled=$((width * percent / 100))
-  label_row=$((rows - 3))
-  bar_row=$((rows - 2))
-  (( label_row < 1 )) && label_row=1
-  (( bar_row < 1 )) && bar_row=1
-  printf '\033[%d;%dH\033[2K\033[1;33m%s\033[0m' "$label_row" "$label_col" "$label"
-  printf '\033[%d;%dH\033[2K' "$bar_row" "$left"
-  printf '\033[43m%*s\033[100m%*s\033[0m' "$filled" '' "$((width - filled))" ''
-}
 
 render_dynamic() {
   progress_icon_frame "$LAST_PM" "" "$(t progress.tipLine "$(current_tip)")"
@@ -2739,45 +2700,6 @@ if bootloader == "GRUB":
 sys.exit(0)
 PY
   chmod 700 "$INSTALL_RUNNER" || die "Could not secure the temporary Omarchy installation runner."
-}
-prepare_progress_dashboard() {
-  local source="$LIVE_ROOT/usr/local/bin/omarchy-install-dashboard"
-  local destination="$INSTALL_WORK_DIR/omarchy-install-dashboard"
-  python3 - "$source" "$destination" <<'PY'
-from pathlib import Path
-import sys
-
-source = Path(sys.argv[1]).read_text()
-old_progress = "POS=10                 # position, per-mille, monotonic\nPROGRESS_PM=10\n"
-new_progress = "POS=350                # continue custom installer progress at 35%\nPROGRESS_PM=350\n"
-if source.count(old_progress) != 1:
-    raise SystemExit("Pinned Omarchy dashboard progress initialization did not match")
-source = source.replace(old_progress, new_progress, 1)
-old_render = '''render_dynamic() {
-  progress_icon_frame "$LAST_PM" "" "$(t progress.tipLine "$(current_tip)")"
-}'''
-new_render = r'''render_xp_progress() {
-  local rows cols percent width filled left label label_col label_row bar_row
-  read -r rows cols <<<"$(term_size)"
-  [[ $rows =~ ^[0-9]+$ ]] || rows=24
-  [[ $cols =~ ^[0-9]+$ ]] || cols=80
-  percent=$((LAST_PM / 10))
-  (( percent > 99 )) && percent=99
-  label="Installation Progress - ${percent}%"
-  label_col=$(( (cols - ${#label}) / 2 + 1 ))
-  (( label_col < 1 )) && label_col=1
-  width=$((cols - 10))
-  (( width > 64 )) && width=64
-  (( width < 16 )) && width=16
-  left=$(( (cols - width) / 2 + 1 ))
-  filled=$((width * percent / 100))
-  label_row=$((rows - 3))
-  bar_row=$((rows - 2))
-  (( label_row < 1 )) && label_row=1
-  (( bar_row < 1 )) && bar_row=1
-  printf '\033[%d;%dH\033[2K\033[1;33m%s\033[0m' "$label_row" "$label_col" "$label"
-  printf '\033[%d;%dH\033[2K' "$bar_row" "$left"
-  printf '\033[43m%*s\033[100m%*s\033[0m' "$filled" '' "$((width - filled))" ''
 }
 
 render_dynamic() {
