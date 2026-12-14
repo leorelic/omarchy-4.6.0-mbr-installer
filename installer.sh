@@ -290,7 +290,7 @@ disk_for_source() {
 }
 
 check_official_runtime() {
-  local version
+  local version runtime_package="omarchy"
   for cmd in parted partprobe blockdev sfdisk wipefs mkfs.fat mkfs.ext4 \
     cryptsetup btrfs mount umount udevadm jq openssl arch-chroot pacman \
     python3 findmnt losetup swapon; do
@@ -305,8 +305,13 @@ check_official_runtime() {
   [[ -r /usr/share/omarchy-iso/orchestrator/phases_impl.py ]] || die "Omarchy 4.6.0 installation engine is missing."
   [[ -s /run/archiso/bootmnt/arch/x86_64/omarchy-root.sfs ]] || die "Omarchy's root image is not available from the booted ISO."
 
-  version=$(pacman -Q omarchy 2>/dev/null | awk '{print $2}' | cut -d- -f1)
-  [[ $version == "4.6.0" ]] || die "Expected Omarchy 4.6.0 live media; detected package version: ${version:-unknown}."
+  if [[ -r /usr/share/omarchy-iso/package-targets ]]; then
+    # shellcheck disable=SC1091
+    source /usr/share/omarchy-iso/package-targets
+    runtime_package=${OMARCHY_RUNTIME_PACKAGE:-$runtime_package}
+  fi
+  version=$(pacman -Q "$runtime_package" 2>/dev/null | awk '{print $2}' | cut -d- -f1) || true
+  [[ $version == 4.6.0* ]] || die "Expected Omarchy 4.6.0 live media; detected $runtime_package version: ${version:-unknown}."
   [[ $(uname -m) == "x86_64" ]] || die "This MBR installer currently supports x86_64 only."
 
   SCRIPT_SOURCE_DISK=$(disk_for_source "$(findmnt -no SOURCE -T "$SCRIPT_DIR" 2>/dev/null | head -n1)" || true)
@@ -322,10 +327,13 @@ prepare_partition_plan() {
   pttype=$(lsblk -dnro PTTYPE "$TARGET_DISK" 2>/dev/null | head -n1)
   [[ $pttype == "dos" || $pttype == "msdos" ]] || die "The target disk must use an MBR/DOS partition table; detected: ${pttype:-unknown}."
 
-  read -r rm tran < <(lsblk -dnro RM,TRAN "$TARGET_DISK" 2>/dev/null)
+  IFS=' ' read -r rm tran < <(lsblk -dnro RM,TRAN "$TARGET_DISK" 2>/dev/null)
   [[ $rm != "1" && $tran != "usb" ]] || die "The selected target is on a removable/USB disk. Choose the internal installation disk instead."
   [[ $TARGET_DISK != "$SCRIPT_SOURCE_DISK" ]] || die "The selected target contains installer.sh. The installer USB is protected."
   [[ $TARGET_DISK != "$LIVE_SOURCE_DISK" ]] || die "The selected target is the currently booted Omarchy installation medium."
+  if [[ $BOOTLOADER == "Limine" ]] && lsblk -nrpo FSTYPE "$TARGET_DISK" 2>/dev/null | grep -Fxq "ntfs"; then
+    die "An NTFS partition exists on this disk. To protect a possible Windows installation, choose GRUB or select another disk."
+  fi
 
   if findmnt -rn -S "$TARGET_PARTITION" >/dev/null 2>&1; then
     die "$TARGET_PARTITION is mounted. Unmount it before installing."
@@ -402,6 +410,7 @@ prepare_partition_plan() {
 }
 
 verify_install_media() {
+  PAGE=progress
   STATUS_MESSAGE="Verifying the Omarchy 4.6.0 root image before touching the disk..."
   render
   mkdir -p "$INSTALL_WORK_DIR" /var/log
@@ -413,68 +422,92 @@ verify_install_media() {
 
 create_partition_layout() {
   local backup="$INSTALL_WORK_DIR/partition-table.before"
-  sfdisk --dump "$TARGET_DISK" >"$backup" || die "Could not back up the MBR partition table."
-  dd if="$TARGET_DISK" of="$INSTALL_WORK_DIR/mbr.before" bs=512 count=1 status=none 2>/dev/null ||
+  local actual_line actual_num actual_end actual_root_end
+  sfdisk --dump "$TARGET_DISK" >"$backup" 2>>"$INSTALL_LOG" || die "Could not back up the MBR partition table."
+  dd if="$TARGET_DISK" of="$INSTALL_WORK_DIR/mbr.before" bs=512 count=1 status=none 2>>"$INSTALL_LOG" ||
     die "Could not back up the MBR boot sector."
 
   STATUS_MESSAGE="Resizing only $TARGET_PARTITION and creating the new $BOOT_FS /boot partition..."
   render
-  if ! parted -s "$TARGET_DISK" unit s resizepart "$TARGET_PART_NUM" "${ROOT_END}s"; then
-    sfdisk --force "$TARGET_DISK" <"$backup" >/dev/null 2>&1 || true
-    partprobe "$TARGET_DISK" >/dev/null 2>&1 || true
+  if ! parted -s "$TARGET_DISK" unit s resizepart "$TARGET_PART_NUM" "${ROOT_END}s" >>"$INSTALL_LOG" 2>&1; then
+    sfdisk --force "$TARGET_DISK" <"$backup" >>"$INSTALL_LOG" 2>&1 || true
+    partprobe "$TARGET_DISK" >>"$INSTALL_LOG" 2>&1 || true
     die "Could not safely shorten the selected partition. No filesystem has been formatted."
   fi
-  if ! parted -s "$TARGET_DISK" unit s mkpart "$BOOT_PART_KIND" "$BOOT_FS" "${BOOT_START}s" "${BOOT_END}s"; then
-    sfdisk --force "$TARGET_DISK" <"$backup" >/dev/null 2>&1 || true
-    partprobe "$TARGET_DISK" >/dev/null 2>&1 || true
-    udevadm settle >/dev/null 2>&1 || true
+  if ! parted -s "$TARGET_DISK" unit s mkpart "$BOOT_PART_KIND" "$BOOT_FS" "${BOOT_START}s" "${BOOT_END}s" >>"$INSTALL_LOG" 2>&1; then
+    sfdisk --force "$TARGET_DISK" <"$backup" >>"$INSTALL_LOG" 2>&1 || true
+    partprobe "$TARGET_DISK" >>"$INSTALL_LOG" 2>&1 || true
+    udevadm settle >>"$INSTALL_LOG" 2>&1 || true
     die "Could not create the new /boot partition. The original partition table was restored where possible."
   fi
-  partprobe "$TARGET_DISK" || die "The partition table was written, but the kernel could not reload it. Reboot the live USB before continuing."
-  udevadm settle
+
+  partprobe "$TARGET_DISK" >>"$INSTALL_LOG" 2>&1 || {
+    die "The partition table was written, but the kernel could not reload it. Reboot the live USB before continuing."
+  }
+  udevadm settle >>"$INSTALL_LOG" 2>&1
+
+  # Resolve the new partition by its exact start sector instead of assuming
+  # how parted assigned the MBR partition number.
+  actual_line=$(parted -m -s "$TARGET_DISK" unit s print 2>>"$INSTALL_LOG" |
+    awk -F: -v s="${BOOT_START}s" '$2 == s {print $1 ":" $3}')
+  [[ -n $actual_line ]] || die "The new /boot partition was not found after the partition-table update."
+  IFS=: read -r actual_num actual_end <<<"$actual_line"
+  actual_root_end=$(parted -m -s "$TARGET_DISK" unit s print 2>>"$INSTALL_LOG" |
+    awk -F: -v n="$TARGET_PART_NUM" '$1 == n {print $3}')
+  [[ $actual_end == "${BOOT_END}s" && $actual_root_end == "${ROOT_END}s" ]] || {
+    sfdisk --force "$TARGET_DISK" <"$backup" >>"$INSTALL_LOG" 2>&1 || true
+    partprobe "$TARGET_DISK" >>"$INSTALL_LOG" 2>&1 || true
+    udevadm settle >>"$INSTALL_LOG" 2>&1 || true
+    die "The partition editor did not create the exact planned boundaries. The original partition table was restored where possible."
+  }
+
+  BOOT_PART_NUM=$actual_num
+  if [[ $TARGET_DISK =~ [0-9]$ ]]; then
+    BOOT_PARTITION="${TARGET_DISK}p${BOOT_PART_NUM}"
+  else
+    BOOT_PARTITION="${TARGET_DISK}${BOOT_PART_NUM}"
+  fi
   [[ -b $TARGET_PARTITION && -b $BOOT_PARTITION ]] ||
     die "The new partition device nodes did not appear. Reboot the live USB; do not rerun formatting commands."
 }
-
 format_and_mount_target() {
   local top="/run/omarchy-mbr-installer/btrfs-top"
   STATUS_MESSAGE="Formatting the new /boot partition and creating the encrypted root..."
   render
-  wipefs -af "$TARGET_PARTITION" "$BOOT_PARTITION"
+  wipefs -af "$TARGET_PARTITION" "$BOOT_PARTITION" >>"$INSTALL_LOG" 2>&1
 
   if [[ $BOOT_FS == "FAT32" ]]; then
-    mkfs.fat -F 32 -n OMARCHY_BOOT "$BOOT_PARTITION"
+    mkfs.fat -F 32 -n OMARCHY_BOOT "$BOOT_PARTITION" >>"$INSTALL_LOG" 2>&1
   else
-    mkfs.ext4 -F -L OMARCHY_BOOT "$BOOT_PARTITION"
+    mkfs.ext4 -F -L OMARCHY_BOOT "$BOOT_PARTITION" >>"$INSTALL_LOG" 2>&1
   fi
 
-  printf '%s' "$PASSWORD" | /usr/local/bin/omarchy-luks-calibrate format "$TARGET_PARTITION"
-  cryptsetup open --persistent --allow-discards --perf-no_read_workqueue "$TARGET_PARTITION" omarchy_root
-  LUKS_UUID=$(cryptsetup luksUUID "$TARGET_PARTITION")
+  printf '%s' "$PASSWORD" | /usr/local/bin/omarchy-luks-calibrate format "$TARGET_PARTITION" >>"$INSTALL_LOG" 2>&1
+  cryptsetup open --persistent --allow-discards --perf-no_read_workqueue "$TARGET_PARTITION" omarchy_root >>"$INSTALL_LOG" 2>&1
+  LUKS_UUID=$(cryptsetup luksUUID "$TARGET_PARTITION" 2>>"$INSTALL_LOG")
   [[ -n $LUKS_UUID ]] || die "Could not read the new LUKS UUID."
 
-  mkfs.btrfs -f -K -L omarchy_root "$ROOT_MAPPER"
+  mkfs.btrfs -f -K -L omarchy_root "$ROOT_MAPPER" >>"$INSTALL_LOG" 2>&1
   mkdir -p "$top"
-  mount -o subvolid=5 "$ROOT_MAPPER" "$top"
-  btrfs subvolume create "$top/@"
-  btrfs subvolume create "$top/@home"
-  btrfs subvolume create "$top/@log"
-  btrfs subvolume create "$top/@pkg"
-  umount "$top"
+  mount -o subvolid=5 "$ROOT_MAPPER" "$top" >>"$INSTALL_LOG" 2>&1
+  btrfs subvolume create "$top/@" >>"$INSTALL_LOG" 2>&1
+  btrfs subvolume create "$top/@home" >>"$INSTALL_LOG" 2>&1
+  btrfs subvolume create "$top/@log" >>"$INSTALL_LOG" 2>&1
+  btrfs subvolume create "$top/@pkg" >>"$INSTALL_LOG" 2>&1
+  umount "$top" >>"$INSTALL_LOG" 2>&1
 
   mkdir -p "$TARGET_MOUNT"
-  mount -o noatime,compress=zstd:1,subvol=@ "$ROOT_MAPPER" "$TARGET_MOUNT"
+  mount -o noatime,compress=zstd:1,subvol=@ "$ROOT_MAPPER" "$TARGET_MOUNT" >>"$INSTALL_LOG" 2>&1
   mkdir -p "$TARGET_MOUNT/home" "$TARGET_MOUNT/var/log" "$TARGET_MOUNT/var/cache/pacman/pkg" "$TARGET_MOUNT/boot"
-  mount -o noatime,compress=zstd:1,subvol=@home "$ROOT_MAPPER" "$TARGET_MOUNT/home"
-  mount -o noatime,compress=zstd:1,subvol=@log "$ROOT_MAPPER" "$TARGET_MOUNT/var/log"
-  mount -o noatime,compress=zstd:1,subvol=@pkg "$ROOT_MAPPER" "$TARGET_MOUNT/var/cache/pacman/pkg"
+  mount -o noatime,compress=zstd:1,subvol=@home "$ROOT_MAPPER" "$TARGET_MOUNT/home" >>"$INSTALL_LOG" 2>&1
+  mount -o noatime,compress=zstd:1,subvol=@log "$ROOT_MAPPER" "$TARGET_MOUNT/var/log" >>"$INSTALL_LOG" 2>&1
+  mount -o noatime,compress=zstd:1,subvol=@pkg "$ROOT_MAPPER" "$TARGET_MOUNT/var/cache/pacman/pkg" >>"$INSTALL_LOG" 2>&1
   if [[ $BOOT_FS == "FAT32" ]]; then
-    mount -t vfat "$BOOT_PARTITION" "$TARGET_MOUNT/boot"
+    mount -t vfat "$BOOT_PARTITION" "$TARGET_MOUNT/boot" >>"$INSTALL_LOG" 2>&1
   else
-    mount -t ext4 "$BOOT_PARTITION" "$TARGET_MOUNT/boot"
+    mount -t ext4 "$BOOT_PARTITION" "$TARGET_MOUNT/boot" >>"$INSTALL_LOG" 2>&1
   fi
 }
-
 write_official_install_config() {
   local runtime_package="omarchy" settings_package="omarchy-settings"
   if [[ -r /usr/share/omarchy-iso/package-targets ]]; then
