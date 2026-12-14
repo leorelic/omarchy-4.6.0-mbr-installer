@@ -30,6 +30,9 @@ fi
 
 cleanup() {
   unset PASSWORD PASSWORD_CONFIRM PASSWORD_HASH
+  for secret_file in "${INSTALL_CONFIG:-}" "${INSTALL_CREDS:-}" "${INSTALL_RUNNER:-}"; do
+    [[ -n $secret_file ]] && rm -f -- "$secret_file"
+  done
   if $TTY_OK; then stty echo </dev/tty 2>/dev/null || true; fi
   if [[ -n ${INSTALL_WORK_DIR:-} ]]; then
     if findmnt -rn -M "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1; then
