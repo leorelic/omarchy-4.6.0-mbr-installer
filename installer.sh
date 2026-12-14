@@ -241,13 +241,17 @@ mkdir -p "$LIVE_ROOT/mnt" "$LIVE_ROOT/var/log" ||
 
 # Load the exact keyboard labels, console maps and input-method metadata from the mounted 4.6.0 runtime.
 OMARCHY_PATH="$LIVE_ROOT/usr/share/omarchy"
+# Omarchy 4.6.0's own configurator first checks the ISO-vendored copy,
+# then falls back to the runtime package's provisioning path.
 SETUP_FORM="$LIVE_ROOT/usr/share/omarchy-iso/setup-form.sh"
+if [[ ! -r "$SETUP_FORM" ]]; then
+  SETUP_FORM="$LIVE_ROOT/usr/share/omarchy/install/provisioning/setup-form.sh"
+fi
 if [[ -r "$SETUP_FORM" ]]; then
-  # This is the exact path populated by Omarchy 4.6.0's build-iso.sh.
   # shellcheck disable=SC1091
   source "$SETUP_FORM"
 else
-  die "Omarchy 4.6.0 setup form is missing from /usr/share/omarchy-iso/setup-form.sh in the live SquashFS."
+  die "Omarchy 4.6.0 setup form is missing from both the ISO-vendored and runtime-package locations."
 fi
 KEYBOARD_LABELS=()
 KEYBOARD_MAPS=()
@@ -441,7 +445,7 @@ check_official_runtime() {
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-iso-install ]] || die "Omarchy 4.6.0 installer runtime is missing from the mounted SquashFS."
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-luks-calibrate ]] || die "Omarchy's LUKS calibration helper is missing."
   [[ -x $LIVE_ROOT/usr/bin/python3 ]] || die "Python 3 is missing from the mounted Omarchy 4.6.0 live SquashFS."
-  [[ -r $LIVE_ROOT/usr/share/omarchy-iso/setup-form.sh ]] || die "Omarchy 4.6.0 setup form is missing from the mounted Omarchy 4.6.0 live SquashFS."
+  [[ -r "$SETUP_FORM" ]] || die "Omarchy 4.6.0 setup form is missing from both supported locations in the mounted SquashFS."
   [[ -r $LIVE_ROOT/usr/share/omarchy-iso/orchestrator/phases_impl.py ]] || die "Omarchy 4.6.0 installation engine is missing from the mounted Omarchy 4.6.0 live SquashFS."
   [[ -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs && -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs.sha256 ]] ||
     die "Omarchy's root image or its checksum is missing from the mounted ISO."
@@ -1754,13 +1758,17 @@ mkdir -p "$LIVE_ROOT/mnt" "$LIVE_ROOT/var/log" ||
 
 # Load the exact keyboard labels, console maps and input-method metadata from the mounted 4.6.0 runtime.
 OMARCHY_PATH="$LIVE_ROOT/usr/share/omarchy"
+# Omarchy 4.6.0's own configurator first checks the ISO-vendored copy,
+# then falls back to the runtime package's provisioning path.
 SETUP_FORM="$LIVE_ROOT/usr/share/omarchy-iso/setup-form.sh"
+if [[ ! -r "$SETUP_FORM" ]]; then
+  SETUP_FORM="$LIVE_ROOT/usr/share/omarchy/install/provisioning/setup-form.sh"
+fi
 if [[ -r "$SETUP_FORM" ]]; then
-  # This is the exact path populated by Omarchy 4.6.0's build-iso.sh.
   # shellcheck disable=SC1091
   source "$SETUP_FORM"
 else
-  die "Omarchy 4.6.0 setup form is missing from /usr/share/omarchy-iso/setup-form.sh in the live SquashFS."
+  die "Omarchy 4.6.0 setup form is missing from both the ISO-vendored and runtime-package locations."
 fi
 KEYBOARD_LABELS=()
 KEYBOARD_MAPS=()
@@ -1953,7 +1961,7 @@ check_official_runtime() {
   done
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-iso-install ]] || die "Omarchy 4.6.0 installer runtime is missing from the mounted SquashFS."
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-luks-calibrate ]] || die "Omarchy's LUKS calibration helper is missing."
-  [[ -r $LIVE_ROOT/usr/share/omarchy-iso/setup-form.sh ]] || die "Omarchy 4.6.0 setup form is missing from the ISO runtime."
+  [[ -r "$SETUP_FORM" ]] || die "Omarchy 4.6.0 setup form is missing from both supported locations in the mounted SquashFS."
   [[ -r $LIVE_ROOT/usr/share/omarchy-iso/orchestrator/phases_impl.py ]] || die "Omarchy 4.6.0 installation engine is missing."
   [[ -x $LIVE_ROOT/usr/bin/python3 ]] || die "Python 3 is missing or not executable in the mounted Omarchy 4.6.0 runtime."
   [[ -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs && -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs.sha256 ]] ||
