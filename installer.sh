@@ -69,19 +69,18 @@ repeat_char() {
   printf '%s' "$REPEAT"
 }
 
-# Every content row is padded to the exact inner width and receives the
-# same left margin, keeping both vertical frame edges aligned.
+# Content width is BOX_W - 4: borders plus one padding space on each side.
+# fold wraps long paths and status messages instead of letting them break the frame.
 frame_line() {
-  local color=$1 value=$2
-  if (("${#value}" > INNER_W)); then
-    value="${value:0:$((INNER_W - 3))}..."
-  fi
-  printf '%s%s│%s %s%-*s%s %s│%s\n' \
-    "$pad" "$RED" "$RESET" "$color" "$INNER_W" "$value" "$RESET" "$RED" "$RESET"
+  local color=$1 value=$2 part
+  while IFS= read -r part; do
+    printf '%s%s│%s %s%-*s%s %s│%s\n' \
+      "$pad" "$RED" "$RESET" "$color" "$INNER_W" "$part" "$RESET" "$RED" "$RESET"
+  done < <(printf '%s\n' "$value" | fold -s -w "$INNER_W")
 }
 
 frame_rule() {
-  printf '%s%s├%s┤%s\n' "$pad" "$RED" "$(repeat_char '─' "$BOX_W")" "$RESET"
+  printf '%s%s├%s┤%s\n' "$pad" "$RED" "$(repeat_char '─' "$((BOX_W - 2))")" "$RESET"
 }
 
 render() {
@@ -89,9 +88,10 @@ render() {
   local i left line
   printf '\033[H\033[2J'
   left=$(((TERM_COLS - BOX_W) / 2))
+  (( left < 0 )) && left=0
   pad=$(printf '%*s' "$left" '')
 
-  printf '%s%s┌%s┐%s\n' "$pad" "$RED" "$(repeat_char '─' "$BOX_W")" "$RESET"
+  printf '%s%s┌%s┐%s\n' "$pad" "$RED" "$(repeat_char '─' "$((BOX_W - 2))")" "$RESET"
   frame_line "$GREEN" "$APP_NAME"
   frame_rule
   frame_line "$GREEN" "SYSTEM OVERVIEW"
@@ -100,17 +100,17 @@ render() {
   frame_line "$WHITE" "Target    Not selected"
   frame_rule
   frame_line "$GREEN" "INSTALLATION STAGES"
-  for i in "${!STAGES[@]}"; do
-    frame_line "$WHITE" "[${STAGE_STATE[i]}] ${STAGES[i]}"
-    frame_line "$WHITE" "       ${STAGE_NOTE[i]}"
+  for i in "\${!STAGES[@]}"; do
+    frame_line "$WHITE" "[\${STAGE_STATE[i]}] \${STAGES[i]}"
+    frame_line "$WHITE" "       \${STAGE_NOTE[i]}"
   done
   frame_rule
   frame_line "$GREEN" "DETECTED STORAGE"
   while IFS= read -r line; do frame_line "$WHITE" "$line"; done <<<"$DISK_ROWS"
   frame_rule
   frame_line "$GREEN" "STATUS"
-  frame_line "$WHITE" "${STATUS_MESSAGE:-Preparing...}"
-  printf '%s%s└%s┘%s\n' "$pad" "$RED" "$(repeat_char '─' "$BOX_W")" "$RESET"
+  frame_line "$WHITE" "\${STATUS_MESSAGE:-Preparing...}"
+  printf '%s%s└%s┘%s\n' "$pad" "$RED" "$(repeat_char '─' "$((BOX_W - 2))")" "$RESET"
 }
 
 set_stage() {
