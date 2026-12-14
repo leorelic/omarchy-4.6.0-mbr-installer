@@ -554,9 +554,15 @@ prepare_partition_plan() {
     existing_boot_end=$(awk -F: -v n="$existing_boot" '$1 == n {v=$3; sub(/s$/, "", v); print v}' <<<"$table")
     existing_boot_type=$(lsblk -dnro PARTTYPE "$existing_boot_dev" 2>/dev/null | tr '[:upper:]' '[:lower:]')
     existing_boot_fs=$(blkid -s TYPE -o value "$existing_boot_dev" 2>/dev/null || true)
+    existing_boot_label=$(blkid -s LABEL -o value "$existing_boot_dev" 2>/dev/null || true)
     if [[ $BOOT_FS == "FAT32" ]]; then
-      [[ $existing_boot_type == "0x0c" && ( $existing_boot_fs == "vfat" || -z $existing_boot_fs ) ]] ||
-        die "A 2 GiB partition follows the selected root, but it is not a verified FAT32/MBR /boot partition for Limine. Refusing to overwrite it."
+      # FAT32 MBR partitions may use either the CHS (0x0b) or LBA (0x0c)
+      # partition type. The filesystem and OMARCHYBOOT label identify the
+      # intended partition; do not reject it solely for using 0x0b.
+      if [[ ! ( $existing_boot_type == "0x0b" || $existing_boot_type == "0x0c" ) ||
+            $existing_boot_fs != "vfat" || $existing_boot_label != "OMARCHYBOOT" ]]; then
+        die "Adjacent 2 GiB partition $existing_boot_dev is not the expected OMARCHYBOOT FAT32 partition (MBR type=$existing_boot_type, filesystem=$existing_boot_fs, label=$existing_boot_label)."
+      fi
     else
       [[ $existing_boot_type == "0x83" && ( $existing_boot_fs == "ext4" || -z $existing_boot_fs ) ]] ||
         die "A 2 GiB partition follows the selected root, but it is not a verified ext4/MBR /boot partition for GRUB. Refusing to overwrite it."
@@ -2111,9 +2117,15 @@ prepare_partition_plan() {
     existing_boot_end=$(awk -F: -v n="$existing_boot" '$1 == n {v=$3; sub(/s$/, "", v); print v}' <<<"$table")
     existing_boot_type=$(lsblk -dnro PARTTYPE "$existing_boot_dev" 2>/dev/null | tr '[:upper:]' '[:lower:]')
     existing_boot_fs=$(blkid -s TYPE -o value "$existing_boot_dev" 2>/dev/null || true)
+    existing_boot_label=$(blkid -s LABEL -o value "$existing_boot_dev" 2>/dev/null || true)
     if [[ $BOOT_FS == "FAT32" ]]; then
-      [[ $existing_boot_type == "0x0c" && ( $existing_boot_fs == "vfat" || -z $existing_boot_fs ) ]] ||
-        die "A 2 GiB partition follows the selected root, but it is not a verified FAT32/MBR /boot partition for Limine. Refusing to overwrite it."
+      # FAT32 MBR partitions may use either the CHS (0x0b) or LBA (0x0c)
+      # partition type. The filesystem and OMARCHYBOOT label identify the
+      # intended partition; do not reject it solely for using 0x0b.
+      if [[ ! ( $existing_boot_type == "0x0b" || $existing_boot_type == "0x0c" ) ||
+            $existing_boot_fs != "vfat" || $existing_boot_label != "OMARCHYBOOT" ]]; then
+        die "Adjacent 2 GiB partition $existing_boot_dev is not the expected OMARCHYBOOT FAT32 partition (MBR type=$existing_boot_type, filesystem=$existing_boot_fs, label=$existing_boot_label)."
+      fi
     else
       [[ $existing_boot_type == "0x83" && ( $existing_boot_fs == "ext4" || -z $existing_boot_fs ) ]] ||
         die "A 2 GiB partition follows the selected root, but it is not a verified ext4/MBR /boot partition for GRUB. Refusing to overwrite it."
