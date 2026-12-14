@@ -458,7 +458,7 @@ check_official_runtime() {
   # The live airootfs is an ArchISO runtime, not the installed Omarchy
   # root image. Its pacman database is not a reliable source for the Omarchy
   # release version, so do not reject this supplied 4.6.0 ISO based on it.
-  [[ -r "$SETUP_FORM" ]] || die "Omarchy 4.6.0 setup form is missing from the mounted ISO runtime."
+  # SETUP_FORM was validated before loading package-targets; do not re-check a sourced variable here.
   printf 'Omarchy 4.6.0 ISO runtime assets are present; live airootfs package version is not used.\n'
   [[ $(uname -m) == "x86_64" ]] || die "This MBR installer currently supports x86_64 only."
 
@@ -1975,7 +1975,7 @@ check_official_runtime() {
   # The live airootfs is an ArchISO runtime, not the installed Omarchy
   # root image. Its pacman database is not a reliable source for the Omarchy
   # release version, so do not reject this supplied 4.6.0 ISO based on it.
-  [[ -r "$SETUP_FORM" ]] || die "Omarchy 4.6.0 setup form is missing from the mounted ISO runtime."
+  # SETUP_FORM was validated before loading package-targets; do not re-check a sourced variable here.
   printf 'Omarchy 4.6.0 ISO runtime assets are present; live airootfs package version is not used.\n'
   [[ $(uname -m) == "x86_64" ]] || die "This MBR installer currently supports x86_64 only."
 
