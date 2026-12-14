@@ -34,7 +34,9 @@ cleanup() {
     printf '\033[0m\033[?25h\033[?1049l'
   fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 TERM_COLS=80
 TERM_ROWS=24
@@ -99,6 +101,9 @@ KEYBOARD_MAPS=("us" "uk" "dvorak" "colemak" "de-latin1" "de_CH-latin1" "fr-latin
 ALL_TIMEZONES=()
 TIMEZONE_MATCHES=()
 TIMEZONE_FILTER=""
+KEYBOARD_MATCH_LABELS=()
+KEYBOARD_MATCH_MAPS=()
+KEYBOARD_FILTER=""
 
 filter_timezones() {
   local zone
@@ -109,6 +114,19 @@ filter_timezones() {
     fi
   done
   (("${#TIMEZONE_MATCHES[@]}" > 0)) || TIMEZONE_MATCHES=()
+}
+
+filter_keyboards() {
+  local i label
+  KEYBOARD_MATCH_LABELS=()
+  KEYBOARD_MATCH_MAPS=()
+  for i in "${!KEYBOARD_LABELS[@]}"; do
+    label=${KEYBOARD_LABELS[i]}
+    if [[ -z $KEYBOARD_FILTER || ${label,,} == *${KEYBOARD_FILTER,,}* ]]; then
+      KEYBOARD_MATCH_LABELS+=("$label")
+      KEYBOARD_MATCH_MAPS+=("${KEYBOARD_MAPS[i]}")
+    fi
+  done
 }
 
 # Read a secret without echoing it; display only one asterisk per character.
@@ -161,6 +179,7 @@ generate_omarchy_hostname() {
     words=("${words[@]:1}")
   fi
   model="${words[0]:-}${words[1]:-}"
+  [[ -n $maker$model ]] || maker=omarchy
   printf '%s %s%s\n' "$user" "$maker" "$model" |
     tr '[:upper:]' '[:lower:]' |
     sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' |
@@ -223,9 +242,13 @@ render() {
     frame_line "$GREEN" "SELECT KEYBOARD LAYOUT"
     frame_line "$WHITE" "Choose the layout for the installed system."
     frame_rule
-    for i in "${!KEYBOARD_LABELS[@]}"; do
-      frame_line "$WHITE" " [$((i + 1))] ${KEYBOARD_LABELS[i]}"
+    local shown=0
+    for i in "${!KEYBOARD_MATCH_LABELS[@]}"; do
+      (( shown < 8 )) || break
+      frame_line "$WHITE" " [$((i + 1))] ${KEYBOARD_MATCH_LABELS[i]}"
+      shown=$((shown + 1))
     done
+    frame_line "$WHITE" "Search: ${KEYBOARD_FILTER:-all layouts}"
     frame_rule
     frame_line "$WHITE" "${STATUS_MESSAGE:-Select a layout number.}"
   elif [[ ${PAGE:-welcome} == timezone ]]; then
@@ -388,19 +411,38 @@ if $TTY_OK; then
           unset PASSWORD_CONFIRM
 
           PAGE=keyboard
-          STATUS_MESSAGE="Choose your keyboard layout."
+          KEYBOARD_FILTER=""
+          filter_keyboards
+          STATUS_MESSAGE="Enter a number, or type S to search."
           render
-          printf '\nKeyboard layout number: '
-          IFS= read -r selection </dev/tty
-          if [[ $selection =~ ^[0-9]+$ ]] && (( selection >= 1 && selection <= ${#KEYBOARD_LABELS[@]} )); then
-            KEYBOARD_LABEL=${KEYBOARD_LABELS[selection-1]}
-            KEYBOARD_MAP=${KEYBOARD_MAPS[selection-1]}
-          else
-            STATUS_MESSAGE="Invalid keyboard selection."
-            render
-            read -r -p "Press Enter to exit..." _ </dev/tty
-            exit 2
-          fi
+          while true; do
+            printf '\nKeyboard number or S to search (C to cancel): '
+            IFS= read -r selection </dev/tty
+            case "${selection,,}" in
+              s)
+                printf 'Filter (e.g. German or English): '
+                IFS= read -r KEYBOARD_FILTER </dev/tty
+                filter_keyboards
+                STATUS_MESSAGE="Choose from the filtered keyboard layouts."
+                render
+                ;;
+              c)
+                STATUS_MESSAGE="Keyboard selection cancelled."
+                render
+                read -r -p "Press Enter to exit..." _ </dev/tty
+                exit 2
+                ;;
+              *)
+                if [[ $selection =~ ^[0-9]+$ ]] && (( selection >= 1 && selection <= ${#KEYBOARD_MATCH_LABELS[@]} )); then
+                  KEYBOARD_LABEL=${KEYBOARD_MATCH_LABELS[selection-1]}
+                  KEYBOARD_MAP=${KEYBOARD_MATCH_MAPS[selection-1]}
+                  break
+                fi
+                STATUS_MESSAGE="Invalid keyboard selection. Search or choose a listed number."
+                render
+                ;;
+            esac
+          done
 
           mapfile -t ALL_TIMEZONES < <(timedatectl list-timezones 2>/dev/null)
           (("${#ALL_TIMEZONES[@]}" > 0)) || die "Could not read the system timezone database."
