@@ -1144,7 +1144,19 @@ fi
             helper.write_text(guard + "\n" + source)
     return _original_run_system_finalizer(ctx)
 
-phases.run_system_finalizer = _run_system_finalizer_with_optional_xpadneo_guard
+# On x86_64, Omarchy 4.6.0's system finalizer switches pacman from
+# the unsigned offline mirror to signed repositories. The ISO starts building
+# the per-machine target keyring in prepare_live, but normally joins/installs
+# it later during validation. Install it before the finalizer can invoke pacman.
+# Keep the official ARM runtime-managed path unchanged.
+_original_run_system_finalizer_with_keyring = _run_system_finalizer_with_optional_xpadneo_guard
+
+def _run_system_finalizer_with_ready_keyring(ctx):
+    if not phases._runtime_populates_target_keyring(ctx.target):
+        phases._join_target_keyring_init(ctx)
+    return _original_run_system_finalizer_with_keyring(ctx)
+
+phases.run_system_finalizer = _run_system_finalizer_with_ready_keyring
 
 import orchestrator.main as installer_main
 
@@ -2734,7 +2746,19 @@ fi
             helper.write_text(guard + "\n" + source)
     return _original_run_system_finalizer(ctx)
 
-phases.run_system_finalizer = _run_system_finalizer_with_optional_xpadneo_guard
+# On x86_64, Omarchy 4.6.0's system finalizer switches pacman from
+# the unsigned offline mirror to signed repositories. The ISO starts building
+# the per-machine target keyring in prepare_live, but normally joins/installs
+# it later during validation. Install it before the finalizer can invoke pacman.
+# Keep the official ARM runtime-managed path unchanged.
+_original_run_system_finalizer_with_keyring = _run_system_finalizer_with_optional_xpadneo_guard
+
+def _run_system_finalizer_with_ready_keyring(ctx):
+    if not phases._runtime_populates_target_keyring(ctx.target):
+        phases._join_target_keyring_init(ctx)
+    return _original_run_system_finalizer_with_keyring(ctx)
+
+phases.run_system_finalizer = _run_system_finalizer_with_ready_keyring
 
 import orchestrator.main as installer_main
 
