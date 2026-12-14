@@ -65,7 +65,7 @@ RESET=$'\033[0m'
 repeat_char() {
   local char=$1 count=$2
   printf -v REPEAT '%*s' "$count" ''
-  REPEAT=\${REPEAT// /$char}
+  REPEAT=${REPEAT// /$char}
   printf '%s' "$REPEAT"
 }
 
@@ -73,8 +73,8 @@ repeat_char() {
 # same left margin, keeping both vertical frame edges aligned.
 frame_line() {
   local color=$1 value=$2
-  if (("\${#value}" > INNER_W)); then
-    value="\${value:0:$((INNER_W - 3))}..."
+  if (("${#value}" > INNER_W)); then
+    value="${value:0:$((INNER_W - 3))}..."
   fi
   printf '%s%s│%s %s%-*s%s %s│%s\n' \
     "$pad" "$RED" "$RESET" "$color" "$INNER_W" "$value" "$RESET" "$RED" "$RESET"
@@ -100,16 +100,16 @@ render() {
   frame_line "$WHITE" "Target    Not selected"
   frame_rule
   frame_line "$GREEN" "INSTALLATION STAGES"
-  for i in "\${!STAGES[@]}"; do
-    frame_line "$WHITE" "[\${STAGE_STATE[i]}] \${STAGES[i]}"
-    frame_line "$WHITE" "       \${STAGE_NOTE[i]}"
+  for i in "${!STAGES[@]}"; do
+    frame_line "$WHITE" "[${STAGE_STATE[i]}] ${STAGES[i]}"
+    frame_line "$WHITE" "       ${STAGE_NOTE[i]}"
   done
   frame_rule
   frame_line "$GREEN" "DETECTED STORAGE"
   while IFS= read -r line; do frame_line "$WHITE" "$line"; done <<<"$DISK_ROWS"
   frame_rule
   frame_line "$GREEN" "STATUS"
-  frame_line "$WHITE" "\${STATUS_MESSAGE:-Preparing...}"
+  frame_line "$WHITE" "${STATUS_MESSAGE:-Preparing...}"
   printf '%s%s└%s┘%s\n' "$pad" "$RED" "$(repeat_char '─' "$BOX_W")" "$RESET"
 }
 
