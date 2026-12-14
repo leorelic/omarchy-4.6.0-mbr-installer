@@ -62,6 +62,7 @@ ISO_BIND_OWNED=false
 LIVE_ROOT_OWNED=false
 LIVE_LOG_BIND_OWNED=false
 LIVE_TARGET_BIND_OWNED=false
+OFFLINE_MIRROR_BIND_OWNED=false
 BTRFS_TOP_OWNED=false
 OMARCHY_ISO_PATH_BIND_OWNED=false
 OMARCHY_PATH_BIND_OWNED=false
@@ -96,6 +97,13 @@ cleanup() {
     if umount -R "$LIVE_ROOT/mnt" >/dev/null 2>&1; then LIVE_TARGET_BIND_OWNED=false
     else printf 'WARNING: could not unmount %s; leaving its mount tree untouched.\n' "$LIVE_ROOT/mnt" >&2; fi
   fi
+
+  # The official Python orchestrator uses the fixed host path below.
+  if [[ ${OFFLINE_MIRROR_BIND_OWNED:-false} == true ]]; then
+    if umount /var/cache/omarchy/mirror/offline >/dev/null 2>&1; then OFFLINE_MIRROR_BIND_OWNED=false
+    else printf 'WARNING: could not unmount /var/cache/omarchy/mirror/offline.\\n' >&2; fi
+  fi
+  rmdir /var/cache/omarchy/mirror/offline /var/cache/omarchy/mirror /var/cache/omarchy 2>/dev/null || true
 
   # Remove only the runtime paths this invocation bind-mounted.
   if [[ ${OMARCHY_PATH_BIND_OWNED:-false} == true ]]; then
@@ -1259,6 +1267,25 @@ run_official_install() {
 
   mount_omarchy_runtime_path "$LIVE_ROOT/usr/share/omarchy-iso" /usr/share/omarchy-iso "ISO orchestrator"
   mount_omarchy_runtime_path "$LIVE_ROOT/usr/share/omarchy" /usr/share/omarchy "Omarchy runtime"
+
+  # The 4.6.0 orchestrator/pacman configuration references this absolute
+  # host path. Expose the ISO's read-only SquashFS mirror at that exact path.
+  local offline_mirror_source="$LIVE_ROOT/var/cache/omarchy/mirror/offline"
+  local offline_mirror_target="/var/cache/omarchy/mirror/offline"
+  [[ -d $offline_mirror_source ]] || die "Omarchy's offline package mirror is missing: $offline_mirror_source"
+  if mountpoint -q "$offline_mirror_target"; then
+    die "Refusing to replace an existing mount at $offline_mirror_target."
+  fi
+  if [[ -e $offline_mirror_target ]]; then
+    [[ -d $offline_mirror_target ]] || die "Offline mirror mountpoint exists but is not a directory: $offline_mirror_target"
+    [[ -z $(find "$offline_mirror_target" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null) ]] ||
+      die "Offline mirror mountpoint is not empty; refusing to hide existing contents: $offline_mirror_target"
+  else
+    mkdir -p "$offline_mirror_target" || die "Could not create offline mirror mountpoint: $offline_mirror_target"
+  fi
+  mount --bind "$offline_mirror_source" "$offline_mirror_target" || die "Could not expose the ISO offline mirror at $offline_mirror_target."
+  OFFLINE_MIRROR_BIND_OWNED=true
+  mount -o remount,bind,ro "$offline_mirror_target" || die "Could not make the exposed offline package mirror read-only."
 
   export OMARCHY_PATH="/usr/share/omarchy"
   export OMARCHY_INSTALL="/usr/share/omarchy/install"
@@ -2794,6 +2821,25 @@ run_official_install() {
 
   mount_omarchy_runtime_path "$LIVE_ROOT/usr/share/omarchy-iso" /usr/share/omarchy-iso "ISO orchestrator"
   mount_omarchy_runtime_path "$LIVE_ROOT/usr/share/omarchy" /usr/share/omarchy "Omarchy runtime"
+
+  # The 4.6.0 orchestrator/pacman configuration references this absolute
+  # host path. Expose the ISO's read-only SquashFS mirror at that exact path.
+  local offline_mirror_source="$LIVE_ROOT/var/cache/omarchy/mirror/offline"
+  local offline_mirror_target="/var/cache/omarchy/mirror/offline"
+  [[ -d $offline_mirror_source ]] || die "Omarchy's offline package mirror is missing: $offline_mirror_source"
+  if mountpoint -q "$offline_mirror_target"; then
+    die "Refusing to replace an existing mount at $offline_mirror_target."
+  fi
+  if [[ -e $offline_mirror_target ]]; then
+    [[ -d $offline_mirror_target ]] || die "Offline mirror mountpoint exists but is not a directory: $offline_mirror_target"
+    [[ -z $(find "$offline_mirror_target" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null) ]] ||
+      die "Offline mirror mountpoint is not empty; refusing to hide existing contents: $offline_mirror_target"
+  else
+    mkdir -p "$offline_mirror_target" || die "Could not create offline mirror mountpoint: $offline_mirror_target"
+  fi
+  mount --bind "$offline_mirror_source" "$offline_mirror_target" || die "Could not expose the ISO offline mirror at $offline_mirror_target."
+  OFFLINE_MIRROR_BIND_OWNED=true
+  mount -o remount,bind,ro "$offline_mirror_target" || die "Could not make the exposed offline package mirror read-only."
 
   export OMARCHY_PATH="/usr/share/omarchy"
   export OMARCHY_INSTALL="/usr/share/omarchy/install"
