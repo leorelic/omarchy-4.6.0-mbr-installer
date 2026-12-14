@@ -555,10 +555,10 @@ prepare_partition_plan() {
     existing_boot_type=$(lsblk -dnro PARTTYPE "$existing_boot_dev" 2>/dev/null | tr '[:upper:]' '[:lower:]')
     existing_boot_fs=$(blkid -s TYPE -o value "$existing_boot_dev" 2>/dev/null || true)
     if [[ $BOOT_FS == "FAT32" ]]; then
-      [[ $existing_boot_type == "0x0c" && $existing_boot_fs == "vfat" ]] ||
+      [[ $existing_boot_type == "0x0c" && ( $existing_boot_fs == "vfat" || -z $existing_boot_fs ) ]] ||
         die "A 2 GiB partition follows the selected root, but it is not a verified FAT32/MBR /boot partition for Limine. Refusing to overwrite it."
     else
-      [[ $existing_boot_type == "0x83" && $existing_boot_fs == "ext4" ]] ||
+      [[ $existing_boot_type == "0x83" && ( $existing_boot_fs == "ext4" || -z $existing_boot_fs ) ]] ||
         die "A 2 GiB partition follows the selected root, but it is not a verified ext4/MBR /boot partition for GRUB. Refusing to overwrite it."
     fi
     ! findmnt -rn -S "$existing_boot_dev" >/dev/null 2>&1 || die "The detected existing /boot partition $existing_boot_dev is mounted."
@@ -2112,10 +2112,10 @@ prepare_partition_plan() {
     existing_boot_type=$(lsblk -dnro PARTTYPE "$existing_boot_dev" 2>/dev/null | tr '[:upper:]' '[:lower:]')
     existing_boot_fs=$(blkid -s TYPE -o value "$existing_boot_dev" 2>/dev/null || true)
     if [[ $BOOT_FS == "FAT32" ]]; then
-      [[ $existing_boot_type == "0x0c" && $existing_boot_fs == "vfat" ]] ||
+      [[ $existing_boot_type == "0x0c" && ( $existing_boot_fs == "vfat" || -z $existing_boot_fs ) ]] ||
         die "A 2 GiB partition follows the selected root, but it is not a verified FAT32/MBR /boot partition for Limine. Refusing to overwrite it."
     else
-      [[ $existing_boot_type == "0x83" && $existing_boot_fs == "ext4" ]] ||
+      [[ $existing_boot_type == "0x83" && ( $existing_boot_fs == "ext4" || -z $existing_boot_fs ) ]] ||
         die "A 2 GiB partition follows the selected root, but it is not a verified ext4/MBR /boot partition for GRUB. Refusing to overwrite it."
     fi
     ! findmnt -rn -S "$existing_boot_dev" >/dev/null 2>&1 || die "The detected existing /boot partition $existing_boot_dev is mounted."
