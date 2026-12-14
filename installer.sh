@@ -231,8 +231,8 @@ render() {
     frame_line "$WHITE" "Enter the number at the prompt below the frame."
   elif [[ ${PAGE:-welcome} == bootloader ]]; then
     frame_line "$GREEN" "SELECT BOOTLOADER"
-    frame_line "$WHITE" "[1] Limine — included in the Omarchy ISO"
-    frame_line "$WHITE" "[2] GRUB — available in Arch Live"
+    frame_line "$WHITE" "[1] Limine — FAT32 /boot (Omarchy 4.6.0 layout)"
+    frame_line "$WHITE" "[2] GRUB — ext4 /boot (custom BIOS layout)"
     frame_rule
     frame_line "$WHITE" "Target: ${TARGET_PARTITION:-unset} | Parent drive: ${TARGET_DISK:-unknown}"
     frame_line "$WHITE" "${STATUS_MESSAGE:-Choose a bootloader.}"
@@ -279,7 +279,9 @@ render() {
   elif [[ ${PAGE:-welcome} == summary ]]; then
     frame_line "$GREEN" "REVIEW INSTALLATION"
     frame_line "$WHITE" "Partition : ${TARGET_PARTITION:-unset} (${TARGET_SIZE:-?}, current: ${TARGET_FS:-unknown})"
-    frame_line "$WHITE" "Format    : Btrfs (selected partition only)"
+    frame_line "$WHITE" "Boot      : ${BOOT_FS:-unset} /boot partition"
+    frame_line "$WHITE" "Root      : LUKS2 container with Btrfs inside"
+    frame_line "$WHITE" "Subvols   : @, @home, @log, @pkg"
     frame_line "$WHITE" "Drive     : ${TARGET_DISK:-unknown}"
     frame_line "$WHITE" "Bootloader: ${BOOTLOADER:-unset}"
     frame_line "$WHITE" "Username  : ${USERNAME:-unset}"
@@ -289,7 +291,8 @@ render() {
     frame_line "$WHITE" "Timezone  : ${TIMEZONE:-unset}"
     frame_line "$WHITE" "Hostname  : ${HOSTNAME:-omarchy}"
     frame_rule
-    frame_line "$RED" "WARNING: selected partition WILL BE ERASED and formatted Btrfs."
+    frame_line "$RED" "WARNING: selected partition WILL BE REPARTITIONED and erased."
+    frame_line "$WHITE" "A separate /boot and encrypted Btrfs root will be created."
     frame_line "$WHITE" "All other partitions will be left untouched."
     frame_line "$WHITE" "${STATUS_MESSAGE:-Review all details carefully.}"
     frame_line "$GREEN" "[Y] CONFIRM     [N] CANCEL"
@@ -394,7 +397,11 @@ if $TTY_OK; then
           render
           printf '\nBootloader [1/2]: '
           IFS= read -r selection </dev/tty
-          case "$selection" in 1) BOOTLOADER="Limine";; 2) BOOTLOADER="GRUB";; *) STATUS_MESSAGE="Invalid bootloader choice."; render; read -r -p "Press Enter to exit..." _ </dev/tty; exit 2;; esac
+          case "$selection" in
+            1) BOOTLOADER="Limine"; BOOT_FS="FAT32";;
+            2) BOOTLOADER="GRUB"; BOOT_FS="ext4";;
+            *) STATUS_MESSAGE="Invalid bootloader choice."; render; read -r -p "Press Enter to exit..." _ </dev/tty; exit 2;;
+          esac
           PAGE=username
           STATUS_MESSAGE="Enter a username."
           render
