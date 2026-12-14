@@ -612,6 +612,7 @@ write_official_install_config() {
 write_official_runner() {
   cat >"$INSTALL_RUNNER" <<'PY'
 import os
+import re
 import sys
 import subprocess
 from pathlib import Path
@@ -631,6 +632,10 @@ target = Path("/mnt")
 original_pre_mounted_limine = phases._install_pre_mounted_limine
 
 def install_pre_mounted_limine(ctx):
+    if bootloader == "GRUB":
+        # GRUB will own the MBR; leave the original boot code untouched until
+        # the GRUB config and any Windows chainload entry have been validated.
+        return
     if arch.has_uefi():
         return original_pre_mounted_limine(ctx)
     storage = phases._storage_intent(ctx)
@@ -640,6 +645,33 @@ def install_pre_mounted_limine(ctx):
     phases._install_limine_bios(ctx, SimpleNamespace(safe_dev_path=boot_device))
 
 phases._install_pre_mounted_limine = install_pre_mounted_limine
+
+if bootloader == "GRUB":
+    original_finalize_limine = phases.finalize_limine_boot
+
+    def finalize_limine_for_grub(ctx):
+        real_run = subprocess.run
+
+        def run_without_limine_mbr(args, *run_args, **run_kwargs):
+            command = args[0] if args else run_kwargs.get("args")
+            if (
+                isinstance(command, (list, tuple))
+                and len(command) >= 3
+                and command[0] == "arch-chroot"
+                and command[1] == str(ctx.target)
+                and command[2] == "limine-install"
+            ):
+                print("Skipping Limine MBR installation; GRUB was selected.")
+                return subprocess.CompletedProcess(command, 0)
+            return real_run(*args, *run_args, **run_kwargs)
+
+        subprocess.run = run_without_limine_mbr
+        try:
+            return original_finalize_limine(ctx)
+        finally:
+            subprocess.run = real_run
+
+    phases.finalize_limine_boot = finalize_limine_for_grub
 
 if bootloader == "GRUB":
     original_write_fstab = phases._write_pre_mounted_fstab
@@ -795,10 +827,22 @@ if bootloader == "GRUB":
                 print("Restored the original MBR boot code to protect the existing Windows boot path.")
             else:
                 subprocess.run(
+                    ["arch-chroot", str(target), "mkdir", "-p", "/boot/limine"],
+                    check=True,
+                )
+                subprocess.run(
+                    ["arch-chroot", str(target), "cp", "/usr/share/limine/limine-bios.sys", "/boot/limine/limine-bios.sys"],
+                    check=True,
+                )
+                subprocess.run(
                     ["arch-chroot", str(target), "limine", "bios-install", disk],
                     check=True,
                 )
-                print("GRUB setup failed; restored Omarchy's Limine BIOS boot code as a fallback.")
+                phases._write_limine_pacman_hook(
+                    target,
+                    f"/usr/bin/limine bios-install {disk} && /usr/bin/cp /usr/share/limine/limine-bios.sys /boot/limine/",
+                )
+                print("GRUB setup failed; installed Omarchy's Limine BIOS boot code as a fallback.")
         except Exception as fallback_error:
             print(f"WARNING: boot-code recovery also failed: {fallback_error}", file=sys.stderr)
         raise
