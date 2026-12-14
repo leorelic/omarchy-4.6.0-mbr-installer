@@ -38,6 +38,7 @@ ALT_SCREEN=false
 ISO_MOUNT_OWNED=false
 ISO_BIND_OWNED=false
 LIVE_ROOT_OWNED=false
+LIVE_BASH_BIND_OWNED=false
 LIVE_LOG_BIND_OWNED=false
 LIVE_TARGET_BIND_OWNED=false
 BTRFS_TOP_OWNED=false
@@ -89,6 +90,16 @@ cleanup() {
   if [[ ${ISO_BIND_OWNED:-false} == true ]]; then
     if umount "$INSTALL_WORK_DIR/iso" >/dev/null 2>&1; then ISO_BIND_OWNED=false
     else printf 'WARNING: could not unmount ISO bind mount %s.\n' "$INSTALL_WORK_DIR/iso" >&2; fi
+  fi
+  if [[ ${LIVE_BASH_BIND_OWNED:-false} == true ]]; then
+    if umount "$INSTALL_WORK_DIR/host-bash" >/dev/null 2>&1; then
+      LIVE_BASH_BIND_OWNED=false
+      rm -f "$INSTALL_WORK_DIR/host-bash"
+    else
+      printf 'WARNING: could not unmount host Bash bind %s.\n' "$INSTALL_WORK_DIR/host-bash" >&2
+    fi
+  elif ! findmnt -rn -M "$INSTALL_WORK_DIR/host-bash" >/dev/null 2>&1; then
+    rm -f "$INSTALL_WORK_DIR/host-bash"
   fi
   if [[ ${LIVE_ROOT_OWNED:-false} == true ]]; then
     if umount "$LIVE_ROOT" >/dev/null 2>&1; then LIVE_ROOT_OWNED=false
@@ -205,7 +216,7 @@ RUNTIME_TMP="/tmp/omarchy-mbr-installer"
 ISO_MOUNT="$RUNTIME_TMP/iso"
 LIVE_ROOT="$RUNTIME_TMP/live-root"
 AIROOTFS=""
-for stale_mount in "$ISO_MOUNT" "$LIVE_ROOT" "$INSTALL_WORK_DIR/iso"; do
+for stale_mount in "$ISO_MOUNT" "$LIVE_ROOT" "$INSTALL_WORK_DIR/iso" "$INSTALL_WORK_DIR/host-bash"; do
   findmnt -rn -M "$stale_mount" >/dev/null 2>&1 &&
     die "A mount from an earlier installer run is still present at $stale_mount. It was not touched; inspect it before retrying."
 done
@@ -422,17 +433,20 @@ check_official_runtime() {
     udevadm jq openssl arch-chroot pacman python3 losetup swapon; do
     command -v "$cmd" >/dev/null 2>&1 || die "Required installation command missing: $cmd"
   done
-  # Resolve Bash inside the mounted live root before any target-disk changes.
-  # Prefer Arch's canonical /usr/bin/bash path; fall back only if /bin/bash
-  # itself is executable. Do not assume /bin is a valid symlink in this root.
-  if [[ -x $LIVE_ROOT/usr/bin/bash ]]; then
-    LIVE_BASH="/usr/bin/bash"
-  elif [[ -x $LIVE_ROOT/bin/bash ]]; then
-    LIVE_BASH="/bin/bash"
-  else
-    die "Bash is missing or not executable in the mounted Omarchy live root (checked /usr/bin/bash and /bin/bash)."
+  # Launch with Bash from the booted ArchISO environment, not a path inside
+  # the mounted read-only airootfs. arch-chroot exposes the host /run, so bind
+  # the live Bash there and invoke it through that shared path.
+  if [[ ${LIVE_BASH_BIND_OWNED:-false} != true ]]; then
+    HOST_BASH=$(command -v bash) || die "Bash is unavailable in the booted Arch live environment."
+    [[ -x $HOST_BASH ]] || die "The booted Arch live Bash executable is not accessible."
+    [[ ! -e $INSTALL_WORK_DIR/host-bash || -f $INSTALL_WORK_DIR/host-bash ]] ||
+      die "The host Bash mountpoint is not a regular file: $INSTALL_WORK_DIR/host-bash"
+    : > "$INSTALL_WORK_DIR/host-bash"
+    mount --bind "$HOST_BASH" "$INSTALL_WORK_DIR/host-bash" || die "Could not expose the live Bash executable through /run."
+    LIVE_BASH_BIND_OWNED=true
   fi
-  printf 'Live runtime shell: %s\n' "$LIVE_BASH"
+  LIVE_BASH="/run/omarchy-mbr-installer/host-bash"
+  printf 'Live runtime shell: host ArchISO Bash (%s)\n' "$LIVE_BASH"
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-iso-install ]] || die "Omarchy 4.6.0 installer runtime is missing from the mounted SquashFS."
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-install-dashboard ]] || die "Omarchy installation dashboard is missing from the mounted runtime."
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-luks-calibrate ]] || die "Omarchy's LUKS calibration helper is missing."
@@ -1213,8 +1227,8 @@ run_official_install() {
   LIVE_TARGET_BIND_OWNED=true
   mount --bind /var/log "$LIVE_ROOT/var/log" || die "Could not expose the installer log directory to Omarchy's runtime."
   LIVE_LOG_BIND_OWNED=true
-  [[ -n ${LIVE_BASH:-} && -x "$LIVE_ROOT$LIVE_BASH" ]] ||
-    die "The previously detected live Bash executable is no longer available."
+  [[ -n ${LIVE_BASH:-} && -x "$INSTALL_WORK_DIR/host-bash" ]] ||
+    die "The bound ArchISO Bash executable is no longer available."
   arch-chroot "$LIVE_ROOT" "$LIVE_BASH" /run/omarchy-mbr-installer/omarchy-install-dashboard \
     "$INSTALL_LOG" "$INSTALL_STATE" -- /usr/bin/python3 /run/omarchy-mbr-installer/run_official_installer.py
 }
@@ -1682,7 +1696,7 @@ RUNTIME_TMP="/tmp/omarchy-mbr-installer"
 ISO_MOUNT="$RUNTIME_TMP/iso"
 LIVE_ROOT="$RUNTIME_TMP/live-root"
 AIROOTFS=""
-for stale_mount in "$ISO_MOUNT" "$LIVE_ROOT" "$INSTALL_WORK_DIR/iso"; do
+for stale_mount in "$ISO_MOUNT" "$LIVE_ROOT" "$INSTALL_WORK_DIR/iso" "$INSTALL_WORK_DIR/host-bash"; do
   findmnt -rn -M "$stale_mount" >/dev/null 2>&1 &&
     die "A mount from an earlier installer run is still present at $stale_mount. It was not touched; inspect it before retrying."
 done
@@ -1899,17 +1913,20 @@ check_official_runtime() {
     udevadm jq openssl arch-chroot pacman python3 losetup swapon; do
     command -v "$cmd" >/dev/null 2>&1 || die "Required installation command missing: $cmd"
   done
-  # Resolve Bash inside the mounted live root before any target-disk changes.
-  # Prefer Arch's canonical /usr/bin/bash path; fall back only if /bin/bash
-  # itself is executable. Do not assume /bin is a valid symlink in this root.
-  if [[ -x $LIVE_ROOT/usr/bin/bash ]]; then
-    LIVE_BASH="/usr/bin/bash"
-  elif [[ -x $LIVE_ROOT/bin/bash ]]; then
-    LIVE_BASH="/bin/bash"
-  else
-    die "Bash is missing or not executable in the mounted Omarchy live root (checked /usr/bin/bash and /bin/bash)."
+  # Launch with Bash from the booted ArchISO environment, not a path inside
+  # the mounted read-only airootfs. arch-chroot exposes the host /run, so bind
+  # the live Bash there and invoke it through that shared path.
+  if [[ ${LIVE_BASH_BIND_OWNED:-false} != true ]]; then
+    HOST_BASH=$(command -v bash) || die "Bash is unavailable in the booted Arch live environment."
+    [[ -x $HOST_BASH ]] || die "The booted Arch live Bash executable is not accessible."
+    [[ ! -e $INSTALL_WORK_DIR/host-bash || -f $INSTALL_WORK_DIR/host-bash ]] ||
+      die "The host Bash mountpoint is not a regular file: $INSTALL_WORK_DIR/host-bash"
+    : > "$INSTALL_WORK_DIR/host-bash"
+    mount --bind "$HOST_BASH" "$INSTALL_WORK_DIR/host-bash" || die "Could not expose the live Bash executable through /run."
+    LIVE_BASH_BIND_OWNED=true
   fi
-  printf 'Live runtime shell: %s\n' "$LIVE_BASH"
+  LIVE_BASH="/run/omarchy-mbr-installer/host-bash"
+  printf 'Live runtime shell: host ArchISO Bash (%s)\n' "$LIVE_BASH"
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-iso-install ]] || die "Omarchy 4.6.0 installer runtime is missing from the mounted SquashFS."
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-install-dashboard ]] || die "Omarchy installation dashboard is missing from the mounted runtime."
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-luks-calibrate ]] || die "Omarchy's LUKS calibration helper is missing."
@@ -2673,8 +2690,8 @@ run_official_install() {
   LIVE_TARGET_BIND_OWNED=true
   mount --bind /var/log "$LIVE_ROOT/var/log" || die "Could not expose the installer log directory to Omarchy's runtime."
   LIVE_LOG_BIND_OWNED=true
-  [[ -n ${LIVE_BASH:-} && -x "$LIVE_ROOT$LIVE_BASH" ]] ||
-    die "The previously detected live Bash executable is no longer available."
+  [[ -n ${LIVE_BASH:-} && -x "$INSTALL_WORK_DIR/host-bash" ]] ||
+    die "The bound ArchISO Bash executable is no longer available."
   arch-chroot "$LIVE_ROOT" "$LIVE_BASH" /run/omarchy-mbr-installer/omarchy-install-dashboard \
     "$INSTALL_LOG" "$INSTALL_STATE" -- /usr/bin/python3 /run/omarchy-mbr-installer/run_official_installer.py
 }
