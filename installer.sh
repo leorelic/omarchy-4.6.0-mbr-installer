@@ -45,6 +45,11 @@ cleanup() {
     if [[ -n $secret_file ]]; then rm -f -- "$secret_file"; fi
   done
   if $TTY_OK; then stty echo </dev/tty 2>/dev/null || true; fi
+  if [[ -n ${LIVE_ROOT:-} && -d $LIVE_ROOT ]]; then
+    for mp in "$LIVE_ROOT/run/omarchy-install" "$LIVE_ROOT/var/log/omarchy-install.log" "$LIVE_ROOT/run/omarchy-mbr-installer/run_official_installer.py" "$LIVE_ROOT/run/omarchy-mbr-installer/user_credentials.json" "$LIVE_ROOT/run/omarchy-mbr-installer/user_configuration.json" "$LIVE_ROOT/run/omarchy-mbr-installer/iso" "$LIVE_ROOT/mnt"; do
+      if findmnt -rn -M "$mp" >/dev/null 2>&1; then umount "$mp" >/dev/null 2>&1 || true; fi
+    done
+  fi
   if [[ -n ${INSTALL_WORK_DIR:-} ]]; then
     if findmnt -rn -M "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1; then
       umount "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1 || true
@@ -61,6 +66,8 @@ cleanup() {
       rm -rf "$INSTALL_WORK_DIR"
     fi
   fi
+  if [[ -n ${LIVE_ROOT:-} ]] && findmnt -rn -M "$LIVE_ROOT" >/dev/null 2>&1; then umount "$LIVE_ROOT" >/dev/null 2>&1 || true; fi
+  if [[ -n ${ISO_MOUNT:-} ]] && findmnt -rn -M "$ISO_MOUNT" >/dev/null 2>&1; then umount "$ISO_MOUNT" >/dev/null 2>&1 || true; fi
   if $ALT_SCREEN; then
     printf '\033[0m\033[?25h\033[?1049l'
   fi
@@ -126,11 +133,27 @@ frame_rule() {
   printf '%s%s├%s┤%s\n' "$pad" "$RED" "$(repeat_char '─' "$((BOX_W - 2))")" "$RESET"
 }
 
-# Load the exact keyboard labels, console maps and input-method metadata from Omarchy 4.6.0.
-OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
-if [[ -r /usr/share/omarchy/install/provisioning/setup-form.sh ]]; then
+# Mount the ISO and its live SquashFS in place. Nothing is extracted to disk.
+ISO_MOUNT="$INSTALL_WORK_DIR/iso"
+LIVE_ROOT="$INSTALL_WORK_DIR/live-root"
+AIROOTFS=""
+mkdir -p "$ISO_MOUNT" "$LIVE_ROOT" || die "Could not create temporary ISO mountpoints."
+mount -o loop,ro "$ISO" "$ISO_MOUNT" || die "Could not mount the Omarchy 4.6.0 ISO."
+AIROOTFS="$ISO_MOUNT/arch/x86_64/airootfs.sfs"
+[[ -s $AIROOTFS ]] || die "Omarchy live filesystem not found at arch/x86_64/airootfs.sfs."
+mount -t squashfs -o loop,ro "$AIROOTFS" "$LIVE_ROOT" || die "Could not mount Omarchy's live SquashFS."
+mkdir -p "$LIVE_ROOT/run/omarchy-mbr-installer" "$LIVE_ROOT/run/omarchy-install" "$LIVE_ROOT/mnt" "$LIVE_ROOT/var/log" ||
+  die "Could not prepare bind-mount locations for the Omarchy runtime."
+mount --bind "$ISO_MOUNT" "$LIVE_ROOT/run/omarchy-mbr-installer/iso" ||
+  die "Could not expose the mounted ISO inside Omarchy's live runtime."
+
+# Load the exact keyboard labels, console maps and input-method metadata from the mounted 4.6.0 runtime.
+OMARCHY_PATH="$LIVE_ROOT/usr/share/omarchy"
+if [[ -r "$OMARCHY_PATH/install/provisioning/setup-form.sh" ]]; then
   # shellcheck disable=SC1091
-  source /usr/share/omarchy/install/provisioning/setup-form.sh
+  source "$OMARCHY_PATH/install/provisioning/setup-form.sh"
+else
+  die "Omarchy 4.6.0 setup form is missing from its mounted live filesystem."
 fi
 KEYBOARD_LABELS=()
 KEYBOARD_MAPS=()
@@ -319,25 +342,25 @@ check_official_runtime() {
     udevadm jq openssl arch-chroot pacman python3 losetup swapon; do
     command -v "$cmd" >/dev/null 2>&1 || die "Required installation command missing: $cmd"
   done
-  [[ -x /usr/local/bin/omarchy-iso-install ]] || die "This is not the Omarchy 4.6.0 live environment: omarchy-iso-install is missing."
-  [[ -x /usr/local/bin/omarchy-install-dashboard ]] || die "Omarchy installation dashboard is missing."
-  [[ -x /usr/local/bin/omarchy-luks-calibrate ]] || die "Omarchy's LUKS calibration helper is missing."
-  [[ -x /usr/local/bin/omarchy-wait-root-image-verify ]] || die "Omarchy's root-image verification helper is missing."
-  [[ -r /usr/share/omarchy/install/provisioning/setup-form.sh ]] || die "Omarchy 4.6.0 setup form is missing."
-  [[ -r /usr/share/omarchy-iso/orchestrator/phases_impl.py ]] || die "Omarchy 4.6.0 installation engine is missing."
-  [[ -s /run/archiso/bootmnt/arch/x86_64/omarchy-root.sfs ]] || die "Omarchy's root image is not available from the booted ISO."
+  [[ -x $LIVE_ROOT/usr/local/bin/omarchy-iso-install ]] || die "Omarchy 4.6.0 installer runtime is missing from the mounted SquashFS."
+  [[ -x $LIVE_ROOT/usr/local/bin/omarchy-install-dashboard ]] || die "Omarchy installation dashboard is missing from the mounted runtime."
+  [[ -x $LIVE_ROOT/usr/local/bin/omarchy-luks-calibrate ]] || die "Omarchy's LUKS calibration helper is missing."
+  [[ -r $LIVE_ROOT/usr/share/omarchy/install/provisioning/setup-form.sh ]] || die "Omarchy 4.6.0 setup form is missing."
+  [[ -r $LIVE_ROOT/usr/share/omarchy-iso/orchestrator/phases_impl.py ]] || die "Omarchy 4.6.0 installation engine is missing."
+  [[ -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs && -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs.sha256 ]] ||
+    die "Omarchy's root image or its checksum is missing from the mounted ISO."
 
-  if [[ -r /usr/share/omarchy-iso/package-targets ]]; then
+  if [[ -r $LIVE_ROOT/usr/share/omarchy-iso/package-targets ]]; then
     # shellcheck disable=SC1091
-    source /usr/share/omarchy-iso/package-targets || die "Could not load Omarchy's package-target definitions."
+    source "$LIVE_ROOT/usr/share/omarchy-iso/package-targets" || die "Could not load Omarchy's package-target definitions."
     runtime_package=${OMARCHY_RUNTIME_PACKAGE:-$runtime_package}
   fi
-  version=$(pacman -Q "$runtime_package" 2>/dev/null | awk '{print $2}' | sed -E 's/^[0-9]+://; s/-[^-]+$//') || true
+  version=$(arch-chroot "$LIVE_ROOT" pacman -Q "$runtime_package" 2>/dev/null | awk '{print $2}' | sed -E 's/^[0-9]+://; s/-[^-]+$//') || true
   [[ $version == 4.6.0* ]] || die "Expected Omarchy 4.6.0 live media; detected $runtime_package version: ${version:-unknown}."
   [[ $(uname -m) == "x86_64" ]] || die "This MBR installer currently supports x86_64 only."
 
   SCRIPT_SOURCE_DISK=$(disk_for_source "$(findmnt -no SOURCE -T "$SCRIPT_DIR" 2>/dev/null | head -n1)" || true)
-  LIVE_SOURCE_DISK=$(disk_for_source "$(findmnt -no SOURCE /run/archiso/bootmnt 2>/dev/null | head -n1)" || true)
+  LIVE_SOURCE_DISK=$(disk_for_source "$(findmnt -no SOURCE "$ISO_MOUNT" 2>/dev/null | head -n1)" || true)
 }
 prepare_partition_plan() {
   local pttype rm tran table target_line primary_count max_logical n
@@ -481,9 +504,15 @@ verify_install_media() {
   render
   mkdir -p "$INSTALL_WORK_DIR" /var/log || die "Could not create the temporary installer directory."
   chmod 700 "$INSTALL_WORK_DIR" || die "Could not secure the temporary installer directory."
-  if ! /usr/local/bin/omarchy-wait-root-image-verify >>"$INSTALL_LOG" 2>&1; then
-    die "Omarchy's root-image or package-mirror verification failed. No partitions have been changed. See $INSTALL_LOG."
-  fi
+  local image_dir="$ISO_MOUNT/arch/x86_64"
+  local mirror_dir="$LIVE_ROOT/var/cache/omarchy/mirror/offline"
+  local mirror_sums="$LIVE_ROOT/usr/share/omarchy-iso/offline-mirror.sha256"
+  [[ -s "$image_dir/omarchy-root.sfs.sha256" ]] || die "Omarchy root-image checksum is missing."
+  (cd "$image_dir" && sha256sum -c omarchy-root.sfs.sha256) >>"$INSTALL_LOG" 2>&1 ||
+    die "Omarchy root-image checksum failed. No target partitions have been changed."
+  [[ -s $mirror_sums && -d $mirror_dir ]] || die "Omarchy's offline package mirror or checksum list is missing."
+  (cd "$mirror_dir" && sha256sum -c "$mirror_sums") >>"$INSTALL_LOG" 2>&1 ||
+    die "Omarchy offline package-mirror verification failed. No target partitions have been changed."
 }
 restore_partition_table_backup() {
   local disk=$1 backup=$2 log_file=$3
@@ -561,7 +590,7 @@ format_and_mount_target() {
     mkfs.ext4 -F -L OMARCHY_BOOT "$BOOT_PARTITION" >>"$INSTALL_LOG" 2>&1 ||
       die "Could not format the new ext4 /boot partition."
   fi
-  if ! printf '%s' "$PASSWORD" | /usr/local/bin/omarchy-luks-calibrate format "$TARGET_PARTITION" >>"$INSTALL_LOG" 2>&1; then
+  if ! printf '%s' "$PASSWORD" | arch-chroot "$LIVE_ROOT" /usr/local/bin/omarchy-luks-calibrate format "$TARGET_PARTITION" >>"$INSTALL_LOG" 2>&1; then
     die "Omarchy's LUKS2 formatting helper failed. Reboot before retrying."
   fi
   if ! printf '%s' "$PASSWORD" | cryptsetup open --key-file=- --persistent --allow-discards --perf-no_read_workqueue "$TARGET_PARTITION" omarchy_root >>"$INSTALL_LOG" 2>&1; then
@@ -603,9 +632,9 @@ format_and_mount_target() {
 }
 write_official_install_config() {
   local runtime_package="omarchy" settings_package="omarchy-settings"
-  if [[ -r /usr/share/omarchy-iso/package-targets ]]; then
+  if [[ -r $LIVE_ROOT/usr/share/omarchy-iso/package-targets ]]; then
     # shellcheck disable=SC1091
-    source /usr/share/omarchy-iso/package-targets || die "Could not load Omarchy's package-target definitions."
+    source "$LIVE_ROOT/usr/share/omarchy-iso/package-targets" || die "Could not load Omarchy's package-target definitions."
     runtime_package=${OMARCHY_RUNTIME_PACKAGE:-$runtime_package}
     settings_package=${OMARCHY_SETTINGS_PACKAGE:-$settings_package}
   fi
@@ -716,6 +745,25 @@ sys.path.insert(0, "/usr/share/omarchy-iso")
 
 import orchestrator.phases_impl as phases
 from orchestrator import archinstall_adapter as arch
+
+# The ISO is mounted, not extracted. Point the official engine at its root image.
+media = Path("/run/omarchy-mbr-installer/iso")
+phases.ROOT_IMAGE_DIR = media / "arch" / "x86_64"
+phases.ROOT_IMAGE = phases.ROOT_IMAGE_DIR / "omarchy-root.sfs"
+phases.BOOT_MEDIUM_MOUNT = media
+
+# Arch Live is the host, not Omarchy's systemd live session. Preserve the
+# official pre-format verification gate with direct checks of the exact files.
+def verify_mounted_media(ctx):
+    image = phases.ROOT_IMAGE
+    subprocess.run(["sha256sum", "-c", image.name + ".sha256"],
+                   cwd=str(image.parent), check=True)
+    sums = phases.MIRROR_SUMS
+    mirror = phases.OFFLINE_MIRROR
+    subprocess.run(["sha256sum", "-c", str(sums)],
+                   cwd=str(mirror), check=True)
+phases.verify_install_medium = verify_mounted_media
+phases._live_keyrings_ready = lambda: False
 
 bootloader = os.environ.get("OMARCHY_CUSTOM_BOOTLOADER", "Limine")
 target = Path("/mnt")
@@ -930,11 +978,11 @@ PY
 run_official_install() {
   export OMARCHY_PATH="/usr/share/omarchy"
   export OMARCHY_INSTALL="/usr/share/omarchy/install"
-  if [[ -r /root/omarchy_mirror ]]; then export OMARCHY_MIRROR="$(cat /root/omarchy_mirror)"; fi
-  if [[ -r /root/omarchy_iso_ref ]]; then export OMARCHY_ISO_REF="$(cat /root/omarchy_iso_ref)"; fi
-  if [[ -r /usr/share/omarchy-iso/package-targets ]]; then
+  if [[ -r $LIVE_ROOT/root/omarchy_mirror ]]; then export OMARCHY_MIRROR="$(cat "$LIVE_ROOT/root/omarchy_mirror")"; fi
+  if [[ -r $LIVE_ROOT/root/omarchy_iso_ref ]]; then export OMARCHY_ISO_REF="$(cat "$LIVE_ROOT/root/omarchy_iso_ref")"; fi
+  if [[ -r $LIVE_ROOT/usr/share/omarchy-iso/package-targets ]]; then
     # shellcheck disable=SC1091
-    source /usr/share/omarchy-iso/package-targets || die "Could not load Omarchy's package-target definitions."
+    source "$LIVE_ROOT/usr/share/omarchy-iso/package-targets" || die "Could not load Omarchy's package-target definitions."
     export OMARCHY_RUNTIME_PACKAGE OMARCHY_SETTINGS_PACKAGE
     [[ -n ${OMARCHY_NVIM_PACKAGE:-} ]] && export OMARCHY_NVIM_PACKAGE || true
   fi
@@ -953,9 +1001,22 @@ run_official_install() {
 
   write_official_runner
   touch "$INSTALL_LOG" || die "Could not create the Omarchy installation log."
-  mkdir -p /run/omarchy-install || die "Could not create the Omarchy installation state directory."
-  /usr/local/bin/omarchy-install-dashboard \
-    "$INSTALL_LOG" "$INSTALL_STATE" -- /usr/bin/python3 "$INSTALL_RUNNER"
+  mkdir -p /run/omarchy-install "$LIVE_ROOT/run/omarchy-mbr-installer" "$LIVE_ROOT/run/omarchy-install" ||
+    die "Could not create the Omarchy runtime state directories."
+  # Expose only the required host paths to the mounted live system.
+  mount --bind "$TARGET_MOUNT" "$LIVE_ROOT/mnt" || die "Could not expose the prepared target to Omarchy's runtime."
+  mount --bind "$INSTALL_RUNNER" "$LIVE_ROOT/run/omarchy-mbr-installer/run_official_installer.py" ||
+    die "Could not expose the installer runner to Omarchy's runtime."
+  mount --bind "$INSTALL_CONFIG" "$LIVE_ROOT/run/omarchy-mbr-installer/user_configuration.json" ||
+    die "Could not expose the installation configuration to Omarchy's runtime."
+  mount --bind "$INSTALL_CREDS" "$LIVE_ROOT/run/omarchy-mbr-installer/user_credentials.json" ||
+    die "Could not expose the installation credentials to Omarchy's runtime."
+  mount --bind "$INSTALL_LOG" "$LIVE_ROOT/var/log/omarchy-install.log" ||
+    die "Could not expose the installation log to Omarchy's runtime."
+  mount --bind /run/omarchy-install "$LIVE_ROOT/run/omarchy-install" ||
+    die "Could not expose Omarchy's runtime state directory."
+  arch-chroot "$LIVE_ROOT" /usr/local/bin/omarchy-install-dashboard \
+    "$INSTALL_LOG" "$INSTALL_STATE" -- /usr/bin/python3 /run/omarchy-mbr-installer/run_official_installer.py
 }
 perform_installation() {
   check_official_runtime
