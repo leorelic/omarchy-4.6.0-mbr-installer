@@ -303,7 +303,7 @@ check_official_runtime() {
 
   if [[ -r /usr/share/omarchy-iso/package-targets ]]; then
     # shellcheck disable=SC1091
-    source /usr/share/omarchy-iso/package-targets
+    source /usr/share/omarchy-iso/package-targets || die "Could not load Omarchy's package-target definitions."
     runtime_package=${OMARCHY_RUNTIME_PACKAGE:-$runtime_package}
   fi
   version=$(pacman -Q "$runtime_package" 2>/dev/null | awk '{print $2}' | sed -E 's/^[0-9]+://; s/-[^-]+$//') || true
@@ -643,7 +643,7 @@ write_official_install_config() {
 }
 
 write_official_runner() {
-  cat >"$INSTALL_RUNNER" <<'PY'
+  cat >"$INSTALL_RUNNER" <<'PY' || die "Could not write the temporary Omarchy installation runner."
 import os
 import re
 import sys
@@ -887,7 +887,7 @@ run_official_install() {
   if [[ -r /root/omarchy_iso_ref ]]; then export OMARCHY_ISO_REF="$(cat /root/omarchy_iso_ref)"; fi
   if [[ -r /usr/share/omarchy-iso/package-targets ]]; then
     # shellcheck disable=SC1091
-    source /usr/share/omarchy-iso/package-targets
+    source /usr/share/omarchy-iso/package-targets || die "Could not load Omarchy's package-target definitions."
     export OMARCHY_RUNTIME_PACKAGE OMARCHY_SETTINGS_PACKAGE
     [[ -n ${OMARCHY_NVIM_PACKAGE:-} ]] && export OMARCHY_NVIM_PACKAGE || true
   fi
