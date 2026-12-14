@@ -35,10 +35,24 @@ done
 TTY_OK=false
 [[ -t 3 && -t 0 ]] && TTY_OK=true
 ALT_SCREEN=false
+ISO_MOUNT_OWNED=false
+ISO_BIND_OWNED=false
+LIVE_ROOT_OWNED=false
+LIVE_LOG_BIND_OWNED=false
+LIVE_TARGET_BIND_OWNED=false
+BTRFS_TOP_OWNED=false
 if $TTY_OK; then
   printf '\033[?1049h\033[?25l'
   ALT_SCREEN=true
 fi
+
+has_mounts_at_or_below() {
+  local root=$1
+  findmnt -rn -o TARGET | awk -v root="$root" '
+    $0 == root || index($0, root "/") == 1 { found=1 }
+    END { exit !found }
+  '
+}
 
 cleanup() {
   unset PASSWORD PASSWORD_CONFIRM PASSWORD_HASH
@@ -46,32 +60,57 @@ cleanup() {
     if [[ -n $secret_file ]]; then rm -f -- "$secret_file"; fi
   done
   if $TTY_OK; then stty echo </dev/tty 2>/dev/null || true; fi
-  if [[ -n ${LIVE_ROOT:-} && -d $LIVE_ROOT ]]; then
-    for mp in "$LIVE_ROOT/var/log"; do
-      if findmnt -rn -M "$mp" >/dev/null 2>&1; then umount "$mp" >/dev/null 2>&1 || true; fi
-    done
-    if findmnt -rn -M "$LIVE_ROOT/mnt" >/dev/null 2>&1; then umount -R "$LIVE_ROOT/mnt" >/dev/null 2>&1 || true; fi
+
+  # Unmount only mounts created by this invocation, in reverse mount order.
+  if [[ ${LIVE_LOG_BIND_OWNED:-false} == true ]]; then
+    if umount "$LIVE_ROOT/var/log" >/dev/null 2>&1; then LIVE_LOG_BIND_OWNED=false
+    else printf 'WARNING: could not unmount %s; leaving its mount tree untouched.\n' "$LIVE_ROOT/var/log" >&2; fi
   fi
-  if [[ -n ${INSTALL_WORK_DIR:-} ]]; then
-    if findmnt -rn -M "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1; then
-      umount "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1 || true
+  if [[ ${LIVE_TARGET_BIND_OWNED:-false} == true ]]; then
+    if umount -R "$LIVE_ROOT/mnt" >/dev/null 2>&1; then LIVE_TARGET_BIND_OWNED=false
+    else printf 'WARNING: could not unmount %s; leaving its mount tree untouched.\n' "$LIVE_ROOT/mnt" >&2; fi
+  fi
+  if [[ ${BTRFS_TOP_OWNED:-false} == true ]]; then
+    if umount "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1; then BTRFS_TOP_OWNED=false
+    else printf 'WARNING: could not unmount %s.\n' "$INSTALL_WORK_DIR/btrfs-top" >&2; fi
+  fi
+
+  if [[ ${INSTALL_SUCCESS:-false} != true ]]; then
+    if [[ ${TARGET_MOUNT_OWNED:-false} == true ]]; then
+      if umount -R "${TARGET_MOUNT:-/mnt}" >/dev/null 2>&1; then TARGET_MOUNT_OWNED=false
+      else printf 'WARNING: could not unmount target %s.\n' "${TARGET_MOUNT:-/mnt}" >&2; fi
     fi
-    if [[ ${INSTALL_SUCCESS:-false} != true ]]; then
-      if [[ ${TARGET_MOUNT_OWNED:-false} == true ]]; then
-        umount -R "${TARGET_MOUNT:-/mnt}" >/dev/null 2>&1 || true
-      fi
-      if [[ ${ROOT_MAPPER_OWNED:-false} == true && -e ${ROOT_MAPPER:-/dev/mapper/omarchy_root} ]]; then
-        cryptsetup close omarchy_root >/dev/null 2>&1 || true
-      fi
+    if [[ ${ROOT_MAPPER_OWNED:-false} == true && -e ${ROOT_MAPPER:-/dev/mapper/omarchy_root} ]]; then
+      if cryptsetup close omarchy_root >/dev/null 2>&1; then ROOT_MAPPER_OWNED=false
+      else printf 'WARNING: could not close /dev/mapper/omarchy_root.\n' >&2; fi
     fi
   fi
-  if [[ -n ${INSTALL_WORK_DIR:-} ]] && findmnt -rn -M "$INSTALL_WORK_DIR/iso" >/dev/null 2>&1; then umount "$INSTALL_WORK_DIR/iso" >/dev/null 2>&1 || true; fi
-  if [[ -n ${LIVE_ROOT:-} ]] && findmnt -rn -M "$LIVE_ROOT" >/dev/null 2>&1; then umount "$LIVE_ROOT" >/dev/null 2>&1 || true; fi
-  if [[ -n ${ISO_MOUNT:-} ]] && findmnt -rn -M "$ISO_MOUNT" >/dev/null 2>&1; then umount "$ISO_MOUNT" >/dev/null 2>&1 || true; fi
-  if [[ -n ${INSTALL_WORK_DIR:-} ]] && ! findmnt -rn -M "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1; then
-    rm -rf "$INSTALL_WORK_DIR"
+
+  if [[ ${ISO_BIND_OWNED:-false} == true ]]; then
+    if umount "$INSTALL_WORK_DIR/iso" >/dev/null 2>&1; then ISO_BIND_OWNED=false
+    else printf 'WARNING: could not unmount ISO bind mount %s.\n' "$INSTALL_WORK_DIR/iso" >&2; fi
   fi
-  rm -rf /tmp/omarchy-mbr-installer
+  if [[ ${LIVE_ROOT_OWNED:-false} == true ]]; then
+    if umount "$LIVE_ROOT" >/dev/null 2>&1; then LIVE_ROOT_OWNED=false
+    else printf 'WARNING: could not unmount live SquashFS %s.\n' "$LIVE_ROOT" >&2; fi
+  fi
+  if [[ ${ISO_MOUNT_OWNED:-false} == true ]]; then
+    if umount "$ISO_MOUNT" >/dev/null 2>&1; then ISO_MOUNT_OWNED=false
+    else printf 'WARNING: could not unmount ISO %s. It has not been deleted.\n' "$ISO_MOUNT" >&2; fi
+  fi
+
+  # Never recursively delete a directory that contains a mount. Only remove
+  # known empty mountpoint directories after every owned mount is gone.
+  if [[ -n ${INSTALL_WORK_DIR:-} ]] && ! has_mounts_at_or_below "$INSTALL_WORK_DIR"; then
+    rmdir "$INSTALL_WORK_DIR/iso" "$INSTALL_WORK_DIR/btrfs-top" "$INSTALL_WORK_DIR" 2>/dev/null || true
+  elif [[ -n ${INSTALL_WORK_DIR:-} ]]; then
+    printf 'WARNING: mounts remain under %s; preserving that directory.\n' "$INSTALL_WORK_DIR" >&2
+  fi
+  if [[ -n ${RUNTIME_TMP:-} ]] && ! has_mounts_at_or_below "$RUNTIME_TMP"; then
+    rmdir "$ISO_MOUNT" "$LIVE_ROOT" "$RUNTIME_TMP" 2>/dev/null || true
+  elif [[ -n ${RUNTIME_TMP:-} ]]; then
+    printf 'WARNING: mounts remain under %s; preserving that directory.\n' "$RUNTIME_TMP" >&2
+  fi
   if $ALT_SCREEN; then
     printf '\033[0m\033[?25h\033[?1049l'
   fi
@@ -142,24 +181,33 @@ RUNTIME_TMP="/tmp/omarchy-mbr-installer"
 ISO_MOUNT="$RUNTIME_TMP/iso"
 LIVE_ROOT="$RUNTIME_TMP/live-root"
 AIROOTFS=""
+for stale_mount in "$ISO_MOUNT" "$LIVE_ROOT" "$INSTALL_WORK_DIR/iso"; do
+  findmnt -rn -M "$stale_mount" >/dev/null 2>&1 &&
+    die "A mount from an earlier installer run is still present at $stale_mount. It was not touched; inspect it before retrying."
+done
 mkdir -p "$RUNTIME_TMP" "$ISO_MOUNT" "$LIVE_ROOT" "$INSTALL_WORK_DIR/iso" ||
   die "Could not create temporary ISO mountpoints."
 mount -o loop,ro "$ISO" "$ISO_MOUNT" || die "Could not mount the Omarchy 4.6.0 ISO."
+ISO_MOUNT_OWNED=true
 mount --bind "$ISO_MOUNT" "$INSTALL_WORK_DIR/iso" ||
   die "Could not expose the mounted ISO through the live runtime's /run."
+ISO_BIND_OWNED=true
 AIROOTFS="$ISO_MOUNT/arch/x86_64/airootfs.sfs"
 [[ -s $AIROOTFS ]] || die "Omarchy live filesystem not found at arch/x86_64/airootfs.sfs."
 mount -t squashfs -o loop,ro "$AIROOTFS" "$LIVE_ROOT" || die "Could not mount Omarchy's live SquashFS."
+LIVE_ROOT_OWNED=true
 mkdir -p "$LIVE_ROOT/mnt" "$LIVE_ROOT/var/log" ||
   die "Could not prepare bind-mount locations for the Omarchy runtime."
 
 # Load the exact keyboard labels, console maps and input-method metadata from the mounted 4.6.0 runtime.
 OMARCHY_PATH="$LIVE_ROOT/usr/share/omarchy"
-if [[ -r "$OMARCHY_PATH/install/provisioning/setup-form.sh" ]]; then
+SETUP_FORM="$LIVE_ROOT/usr/share/omarchy-iso/setup-form.sh"
+if [[ -r "$SETUP_FORM" ]]; then
+  # This is the exact path populated by Omarchy 4.6.0's build-iso.sh.
   # shellcheck disable=SC1091
-  source "$OMARCHY_PATH/install/provisioning/setup-form.sh"
+  source "$SETUP_FORM"
 else
-  die "Omarchy 4.6.0 setup form is missing from its mounted live filesystem."
+  die "Omarchy 4.6.0 setup form is missing from /usr/share/omarchy-iso/setup-form.sh in the live SquashFS."
 fi
 KEYBOARD_LABELS=()
 KEYBOARD_MAPS=()
@@ -351,7 +399,7 @@ check_official_runtime() {
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-iso-install ]] || die "Omarchy 4.6.0 installer runtime is missing from the mounted SquashFS."
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-install-dashboard ]] || die "Omarchy installation dashboard is missing from the mounted runtime."
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-luks-calibrate ]] || die "Omarchy's LUKS calibration helper is missing."
-  [[ -r $LIVE_ROOT/usr/share/omarchy/install/provisioning/setup-form.sh ]] || die "Omarchy 4.6.0 setup form is missing."
+  [[ -r $LIVE_ROOT/usr/share/omarchy-iso/setup-form.sh ]] || die "Omarchy 4.6.0 setup form is missing from the ISO runtime."
   [[ -r $LIVE_ROOT/usr/share/omarchy-iso/orchestrator/phases_impl.py ]] || die "Omarchy 4.6.0 installation engine is missing."
   [[ -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs && -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs.sha256 ]] ||
     die "Omarchy's root image or its checksum is missing from the mounted ISO."
@@ -611,11 +659,13 @@ format_and_mount_target() {
   mkdir -p "$top" || die "Could not create the temporary Btrfs mountpoint."
   mount -o subvolid=5 "$ROOT_MAPPER" "$top" >>"$INSTALL_LOG" 2>&1 ||
     die "Could not mount the new Btrfs filesystem."
+  BTRFS_TOP_OWNED=true
   btrfs subvolume create "$top/@" >>"$INSTALL_LOG" 2>&1 || die "Could not create the @ subvolume."
   btrfs subvolume create "$top/@home" >>"$INSTALL_LOG" 2>&1 || die "Could not create the @home subvolume."
   btrfs subvolume create "$top/@log" >>"$INSTALL_LOG" 2>&1 || die "Could not create the @log subvolume."
   btrfs subvolume create "$top/@pkg" >>"$INSTALL_LOG" 2>&1 || die "Could not create the @pkg subvolume."
   umount "$top" >>"$INSTALL_LOG" 2>&1 || die "Could not unmount the Btrfs top-level mount."
+  BTRFS_TOP_OWNED=false
   mkdir -p "$TARGET_MOUNT" || die "Could not create the target mountpoint."
   mount -o noatime,compress=zstd:1,subvol=@ "$ROOT_MAPPER" "$TARGET_MOUNT" >>"$INSTALL_LOG" 2>&1 ||
     die "Could not mount the @ root subvolume."
@@ -1011,7 +1061,9 @@ run_official_install() {
   # arch-chroot exposes host /run, /dev, /proc and /sys. Bind the prepared target
   # and persistent log; the runner/config/ISO remain available through shared /run.
   mount --rbind "$TARGET_MOUNT" "$LIVE_ROOT/mnt" || die "Could not expose the prepared target and its submounts to Omarchy's runtime."
+  LIVE_TARGET_BIND_OWNED=true
   mount --bind /var/log "$LIVE_ROOT/var/log" || die "Could not expose the installer log directory to Omarchy's runtime."
+  LIVE_LOG_BIND_OWNED=true
   arch-chroot "$LIVE_ROOT" /usr/local/bin/omarchy-install-dashboard \
     "$INSTALL_LOG" "$INSTALL_STATE" -- /usr/bin/python3 /run/omarchy-mbr-installer/run_official_installer.py
 }
