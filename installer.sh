@@ -148,6 +148,9 @@ RED=$'\033[31m'
 GREEN=$'\033[32m'
 WHITE=$'\033[37m'
 RESET=$'\033[0m'
+YELLOW_BG=$'\033[43m'
+DARK_BG=$'\033[100m'
+INSTALL_PROGRESS=0
 
 repeat_char() {
   local char=$1 count=$2
@@ -174,6 +177,27 @@ frame_line() {
 
 frame_rule() {
   printf '%s%s├%s┤%s\n' "$pad" "$RED" "$(repeat_char '─' "$((BOX_W - 2))")" "$RESET"
+}
+
+draw_progress_bar() {
+  local width=$((INNER_W - 2)) filled
+  (( width < 8 )) && width=8
+  filled=$((width * INSTALL_PROGRESS / 100))
+  (( filled > width )) && filled=$width
+  printf '%s%s│%s ' "$pad" "$RED" "$RESET"
+  printf '%s' "$YELLOW_BG"
+  repeat_char ' ' "$filled"
+  printf '%s%s' "$RESET" "$DARK_BG"
+  repeat_char ' ' "$((width - filled))"
+  printf '%s │%s\n' "$RESET" "$RED"
+  printf '%s' "$RESET"
+}
+
+set_install_progress() {
+  INSTALL_PROGRESS=$1
+  STATUS_MESSAGE=$2
+  PAGE=progress
+  render
 }
 
 # Mount the ISO and its live SquashFS in place. Nothing is extracted to disk.
@@ -558,9 +582,7 @@ prepare_partition_plan() {
   ROOT_SIZE_LABEL=$(awk -v b="$root_bytes" 'BEGIN {printf "%.1f GiB", b/1024/1024/1024}')
 }
 verify_install_media() {
-  PAGE=progress
-  STATUS_MESSAGE="Verifying the Omarchy 4.6.0 root image and offline package mirror before touching the disk..."
-  render
+  set_install_progress 7 "Verifying the Omarchy 4.6.0 root image and offline package mirrors..."
   mkdir -p "$INSTALL_WORK_DIR" /var/log || die "Could not create the temporary installer directory."
   chmod 700 "$INSTALL_WORK_DIR" || die "Could not secure the temporary installer directory."
   local image_dir="$ISO_MOUNT/arch/x86_64"
@@ -572,6 +594,7 @@ verify_install_media() {
   [[ -s $mirror_sums && -d $mirror_dir ]] || die "Omarchy's offline package mirror or checksum list is missing."
   (cd "$mirror_dir" && sha256sum -c "$mirror_sums") >>"$INSTALL_LOG" 2>&1 ||
     die "Omarchy offline package-mirror verification failed. No target partitions have been changed."
+  set_install_progress 10 "Root image and offline package mirrors verified."
 }
 restore_partition_table_backup() {
   local disk=$1 backup=$2 log_file=$3
@@ -583,7 +606,9 @@ restore_partition_table_backup() {
 create_partition_layout() {
   local backup="$BACKUP_DIR/partition-table.before"
   local mbr_backup="$BACKUP_DIR/mbr.before"
-  local actual_line actual_num actual_end actual_root_end parted_fs
+  local plan="$INSTALL_WORK_DIR/partition-table.planned"
+  local actual_table actual_root actual_boot actual_root_start actual_root_size actual_boot_start actual_boot_size
+  local boot_type
   mkdir -p "$BACKUP_DIR" || die "Could not create the persistent disk-backup directory."
   chmod 700 "$BACKUP_DIR" || die "Could not secure the disk-backup directory."
   sfdisk --dump "$TARGET_DISK" >"$backup" 2>>"$INSTALL_LOG" ||
@@ -591,55 +616,73 @@ create_partition_layout() {
   dd if="$TARGET_DISK" of="$mbr_backup" bs=512 count="$MBR_BACKUP_SECTORS" status=none 2>>"$INSTALL_LOG" ||
     die "Could not back up the original MBR boot code and embedding area."
 
-  STATUS_MESSAGE="Resizing only $TARGET_PARTITION and creating the new $BOOT_FS /boot partition..."
-  render
-  if ! parted -s "$TARGET_DISK" unit s resizepart "$TARGET_PART_NUM" "${ROOT_END}s" >>"$INSTALL_LOG" 2>&1; then
-    restore_partition_table_backup "$TARGET_DISK" "$backup" "$INSTALL_LOG" || true
-    die "Could not safely shorten the selected partition. No filesystem has been formatted; the original partition-table backup is at $backup."
+  set_install_progress 12 "Preparing a complete MBR partition-table update..."
+  if [[ $BOOT_FS == "FAT32" ]]; then boot_type="0c"; else boot_type="83"; fi
+  if ! awk -v target="$TARGET_PARTITION" -v newpart="$BOOT_PARTITION" \
+      -v root_size="$((ROOT_END - TARGET_START + 1))" \
+      -v boot_start="$BOOT_START" -v boot_size="$((BOOT_END - BOOT_START + 1))" \
+      -v boot_type="$boot_type" '
+    {
+      line=$0
+      if (index(line, target " :") == 1) {
+        if (sub(/size=[0-9]+/, "size=" root_size, line) != 1) exit 4
+        found++
+      }
+      print line
+    }
+    END {
+      if (found != 1) exit 5
+      printf "%s : start=%s, size=%s, type=%s\\n", newpart, boot_start, boot_size, boot_type
+    }
+  ' "$backup" >"$plan"; then
+    die "Could not construct an unambiguous MBR partition-table plan. No disk changes have been made."
   fi
-  parted_fs=${BOOT_FS,,}
-  if ! parted -s "$TARGET_DISK" unit s mkpart "$BOOT_PART_KIND" "$parted_fs" "${BOOT_START}s" "${BOOT_END}s" >>"$INSTALL_LOG" 2>&1; then
+  if ! sfdisk --no-act "$TARGET_DISK" <"$plan" >>"$INSTALL_LOG" 2>&1; then
+    tail -n 40 "$INSTALL_LOG" >>"$INSTALLER_LOG" 2>/dev/null || true
+    die "The proposed MBR partition-table update failed validation. No partition changes were applied."
+  fi
+
+  STATUS_MESSAGE="Updating only the selected partition boundary and adding /boot..."
+  render
+  if ! sfdisk --no-reread "$TARGET_DISK" <"$plan" >>"$INSTALL_LOG" 2>&1; then
+    tail -n 40 "$INSTALL_LOG" >>"$INSTALLER_LOG" 2>/dev/null || true
     restore_partition_table_backup "$TARGET_DISK" "$backup" "$INSTALL_LOG" || true
-    die "Could not create the new /boot partition. The original partition-table backup is at $backup."
+    die "Could not safely apply the planned MBR partition-table update. No filesystem has been formatted; the original partition-table backup is at $backup."
   fi
   if ! partprobe "$TARGET_DISK" >>"$INSTALL_LOG" 2>&1; then
     restore_partition_table_backup "$TARGET_DISK" "$backup" "$INSTALL_LOG" || true
-    die "The kernel could not reload the new partition table. The original partition-table backup is at $backup; reboot the live USB only after reviewing the disk state."
+    die "The kernel could not reload the updated partition table. The original partition-table backup is at $backup."
   fi
   if ! udevadm settle >>"$INSTALL_LOG" 2>&1; then
     restore_partition_table_backup "$TARGET_DISK" "$backup" "$INSTALL_LOG" || true
-    die "udevadm could not settle after partition creation. The original partition-table backup is at $backup."
+    die "udevadm could not settle after the partition-table update. The original partition-table backup is at $backup."
   fi
-
-  actual_line=$(parted -m -s "$TARGET_DISK" unit s print 2>>"$INSTALL_LOG" |
-    awk -F: -v s="${BOOT_START}s" '$2 == s {print $1 ":" $3}') || true
-  if [[ -z $actual_line ]]; then
+  actual_table=$(sfdisk --dump "$TARGET_DISK" 2>>"$INSTALL_LOG") || {
     restore_partition_table_backup "$TARGET_DISK" "$backup" "$INSTALL_LOG" || true
-    die "The new /boot partition was not found. The original partition-table backup is at $backup."
-  fi
-  IFS=: read -r actual_num actual_end <<<"$actual_line"
-  actual_root_end=$(parted -m -s "$TARGET_DISK" unit s print 2>>"$INSTALL_LOG" |
-    awk -F: -v n="$TARGET_PART_NUM" '$1 == n {print $3}') || true
-  if [[ $actual_end != "${BOOT_END}s" || $actual_root_end != "${ROOT_END}s" ]]; then
+    die "Could not verify the updated MBR partition table. The original backup is at $backup."
+  }
+  actual_root=$(grep -F "$TARGET_PARTITION :" <<<"$actual_table" || true)
+  actual_boot=$(grep -F "$BOOT_PARTITION :" <<<"$actual_table" || true)
+  actual_root_start=$(sed -nE 's/.*start=([0-9]+).*/\1/p' <<<"$actual_root")
+  actual_root_size=$(sed -nE 's/.*size=([0-9]+).*/\1/p' <<<"$actual_root")
+  actual_boot_start=$(sed -nE 's/.*start=([0-9]+).*/\1/p' <<<"$actual_boot")
+  actual_boot_size=$(sed -nE 's/.*size=([0-9]+).*/\1/p' <<<"$actual_boot")
+  if [[ $actual_root_start != "$TARGET_START" ||
+        $actual_root_size != "$((ROOT_END - TARGET_START + 1))" ||
+        $actual_boot_start != "$BOOT_START" ||
+        $actual_boot_size != "$((BOOT_END - BOOT_START + 1))" ]]; then
     restore_partition_table_backup "$TARGET_DISK" "$backup" "$INSTALL_LOG" || true
-    die "The partition editor did not create the exact planned boundaries. The original partition-table backup is at $backup."
-  fi
-
-  BOOT_PART_NUM=$actual_num
-  if [[ $TARGET_DISK =~ [0-9]$ ]]; then
-    BOOT_PARTITION="${TARGET_DISK}p${BOOT_PART_NUM}"
-  else
-    BOOT_PARTITION="${TARGET_DISK}${BOOT_PART_NUM}"
+    die "The written MBR boundaries do not match the verified plan. The original partition-table backup is at $backup."
   fi
   if [[ ! -b $TARGET_PARTITION || ! -b $BOOT_PARTITION ]]; then
     restore_partition_table_backup "$TARGET_DISK" "$backup" "$INSTALL_LOG" || true
     die "The new partition device nodes did not appear. The original partition-table backup is at $backup; reboot the live USB before retrying."
   fi
+  set_install_progress 16 "Partition boundaries verified. Preparing the filesystems..."
 }
 format_and_mount_target() {
   local top="/run/omarchy-mbr-installer/btrfs-top"
-  STATUS_MESSAGE="Formatting the new /boot partition and creating the encrypted root..."
-  render
+  set_install_progress 18 "Formatting /boot and creating the encrypted root..."
   wipefs -af "$TARGET_PARTITION" "$BOOT_PARTITION" >>"$INSTALL_LOG" 2>&1 ||
     die "Could not clear the selected partition signatures. Reboot before retrying."
   if [[ $BOOT_FS == "FAT32" ]]; then
@@ -690,6 +733,7 @@ format_and_mount_target() {
     mount -t ext4 "$BOOT_PARTITION" "$TARGET_MOUNT/boot" >>"$INSTALL_LOG" 2>&1 ||
       die "Could not mount the ext4 /boot partition."
   fi
+  set_install_progress 30 "Encrypted Btrfs root and /boot are mounted. Preparing Omarchy..."
 }
 write_official_install_config() {
   local runtime_package="omarchy" settings_package="omarchy-settings"
@@ -1036,7 +1080,62 @@ sys.exit(0)
 PY
   chmod 700 "$INSTALL_RUNNER" || die "Could not secure the temporary Omarchy installation runner."
 }
+prepare_progress_dashboard() {
+  local source="$LIVE_ROOT/usr/local/bin/omarchy-install-dashboard"
+  local destination="$INSTALL_WORK_DIR/omarchy-install-dashboard"
+  python3 - "$source" "$destination" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+old_progress = "POS=10                 # position, per-mille, monotonic\\nPROGRESS_PM=10\\n"
+new_progress = "POS=350                # continue custom installer progress at 35%\\nPROGRESS_PM=350\\n"
+if source.count(old_progress) != 1:
+    raise SystemExit("Pinned Omarchy dashboard progress initialization did not match")
+source = source.replace(old_progress, new_progress, 1)
+old_render = '''render_dynamic() {
+  progress_icon_frame "$LAST_PM" "" "$(t progress.tipLine "$(current_tip)")"
+}'''
+new_render = r'''render_xp_progress() {
+  local rows cols percent width filled left label label_col label_row bar_row
+  read -r rows cols <<<"$(term_size)"
+  [[ $rows =~ ^[0-9]+$ ]] || rows=24
+  [[ $cols =~ ^[0-9]+$ ]] || cols=80
+  percent=$((LAST_PM / 10))
+  (( percent > 99 )) && percent=99
+  label="Installation Progress - ${percent}%"
+  label_col=$(( (cols - ${#label}) / 2 + 1 ))
+  (( label_col < 1 )) && label_col=1
+  width=$((cols - 10))
+  (( width > 64 )) && width=64
+  (( width < 16 )) && width=16
+  left=$(( (cols - width) / 2 + 1 ))
+  filled=$((width * percent / 100))
+  label_row=$((rows - 3))
+  bar_row=$((rows - 2))
+  (( label_row < 1 )) && label_row=1
+  (( bar_row < 1 )) && bar_row=1
+  printf '\\033[%d;%dH\\033[2K\\033[1;33m%s\\033[0m' "$label_row" "$label_col" "$label"
+  printf '\\033[%d;%dH\\033[2K' "$bar_row" "$left"
+  printf '\\033[43m%*s\\033[100m%*s\\033[0m' "$filled" '' "$((width - filled))" ''
+}
+
+render_dynamic() {
+  progress_icon_frame "$LAST_PM" "" "$(t progress.tipLine "$(current_tip)")"
+  render_xp_progress
+}'''
+if source.count(old_render) != 1:
+    raise SystemExit("Pinned Omarchy dashboard render function did not match")
+source = source.replace(old_render, new_render, 1)
+destination = Path(sys.argv[2])
+destination.write_text(source)
+destination.chmod(0o755)
+PY
+  [[ -x $destination ]] || die "Could not prepare the Omarchy progress dashboard."
+}
+
 run_official_install() {
+  prepare_progress_dashboard
   export OMARCHY_PATH="/usr/share/omarchy"
   export OMARCHY_INSTALL="/usr/share/omarchy/install"
   if [[ -r $LIVE_ROOT/root/omarchy_mirror ]]; then export OMARCHY_MIRROR="$(cat "$LIVE_ROOT/root/omarchy_mirror")"; fi
@@ -1069,22 +1168,24 @@ run_official_install() {
   LIVE_TARGET_BIND_OWNED=true
   mount --bind /var/log "$LIVE_ROOT/var/log" || die "Could not expose the installer log directory to Omarchy's runtime."
   LIVE_LOG_BIND_OWNED=true
-  arch-chroot "$LIVE_ROOT" /usr/local/bin/omarchy-install-dashboard \
+  arch-chroot "$LIVE_ROOT" /bin/bash /run/omarchy-mbr-installer/omarchy-install-dashboard \
     "$INSTALL_LOG" "$INSTALL_STATE" -- /usr/bin/python3 /run/omarchy-mbr-installer/run_official_installer.py
 }
 perform_installation() {
+  set_install_progress 1 "Starting Omarchy 4.6.0 installation..."
+  set_install_progress 3 "Checking the mounted Omarchy 4.6.0 runtime..."
   check_official_runtime
+  set_install_progress 5 "Checking the selected partition and MBR layout..."
   prepare_partition_plan
   PASSWORD_HASH=$(printf '%s' "$PASSWORD" | openssl passwd -6 -stdin)
   [[ -n $PASSWORD_HASH ]] || die "Could not create the SHA-512 password hash."
   verify_install_media
   create_partition_layout
   format_and_mount_target
+  set_install_progress 32 "Writing the Omarchy installation configuration..."
   write_official_install_config
   unset PASSWORD PASSWORD_CONFIRM PASSWORD_HASH
-  STATUS_MESSAGE="Handing the prepared target to Omarchy 4.6.0..."
-  PAGE=progress
-  render
+  set_install_progress 35 "Starting the official Omarchy 4.6.0 installer..."
   run_official_install
 }
 render() {
@@ -1192,6 +1293,8 @@ render() {
     frame_line "$GREEN" "[Y] CONFIRM     [N] CANCEL"
   elif [[ ${PAGE:-welcome} == progress ]]; then
     frame_line "$GREEN" "INSTALLING OMARCHY 4.6.0"
+    frame_line "$WHITE" "Installation Progress - ${INSTALL_PROGRESS}%"
+    draw_progress_bar
     frame_line "$WHITE" "${STATUS_MESSAGE:-Preparing installation...}"
     frame_rule
     frame_line "$WHITE" "Target: ${TARGET_PARTITION:-unset}"
