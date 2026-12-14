@@ -90,7 +90,7 @@ frame_rule() {
 render() {
   $TTY_OK || return 0
   local i left line
-  printf '\033[H\033[2J'
+  printf '\033[H'
   left=$(((TERM_COLS - BOX_W) / 2))
   (( left < 0 )) && left=0
   pad=$(printf '%*s' "$left" '')
@@ -115,7 +115,7 @@ render() {
   frame_line "$GREEN" "STATUS"
   frame_line "$WHITE" "${STATUS_MESSAGE:-Preparing...}"
   printf '%s%s└%s┘%s\n' "$pad" "$RED" "$(repeat_char '─' "$((BOX_W - 2))")" "$RESET"
-  printf '\\033[J'
+  printf '\033[J'
 }
 
 set_stage() {
