@@ -435,14 +435,14 @@ check_official_runtime() {
   local version runtime_package="omarchy"
   for cmd in lsblk findmnt sfdisk blkid timedatectl awk sed grep head wc find dd \
     parted partprobe blockdev wipefs mkfs.fat mkfs.ext4 cryptsetup btrfs mount umount \
-    udevadm jq openssl arch-chroot pacman python3 losetup swapon; do
+    udevadm jq openssl arch-chroot pacman losetup swapon; do
     command -v "$cmd" >/dev/null 2>&1 || die "Required installation command missing: $cmd"
   done
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-iso-install ]] || die "Omarchy 4.6.0 installer runtime is missing from the mounted SquashFS."
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-luks-calibrate ]] || die "Omarchy's LUKS calibration helper is missing."
-  [[ -r /usr/share/omarchy-iso/setup-form.sh ]] || die "Omarchy 4.6.0 setup form is missing from the running Arch Live environment."
-  [[ -r /usr/share/omarchy-iso/orchestrator/phases_impl.py ]] || die "Omarchy 4.6.0 installation engine is missing from the running Arch Live environment."
-  command -v python3 >/dev/null 2>&1 || die "Python 3 is missing from the running Arch Live environment."
+  [[ -x $LIVE_ROOT/usr/bin/python3 ]] || die "Python 3 is missing from the mounted Omarchy 4.6.0 live SquashFS."
+  [[ -r $LIVE_ROOT/usr/share/omarchy-iso/setup-form.sh ]] || die "Omarchy 4.6.0 setup form is missing from the mounted Omarchy 4.6.0 live SquashFS."
+  [[ -r $LIVE_ROOT/usr/share/omarchy-iso/orchestrator/phases_impl.py ]] || die "Omarchy 4.6.0 installation engine is missing from the mounted Omarchy 4.6.0 live SquashFS."
   [[ -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs && -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs.sha256 ]] ||
     die "Omarchy's root image or its checksum is missing from the mounted ISO."
 
