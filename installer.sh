@@ -488,7 +488,7 @@ check_official_runtime() {
 prepare_partition_plan() {
   local pttype rm tran table target_line primary_count max_logical n
   local alignment_sectors boot_sectors root_sectors root_bytes overlap
-  local first_partition_start luks_type existing_boot extended_line logical_target extended_part_num extended_start extended_end
+  local first_partition_start existing_boot existing_boot_start existing_boot_end existing_boot_type existing_boot_fs existing_boot_dev extended_line logical_target extended_part_num extended_start extended_end
 
   [[ $TARGET_DISK != "unknown" && -b $TARGET_DISK ]] || die "Could not identify the parent disk for $TARGET_PARTITION."
   [[ $(lsblk -dnro TYPE "$TARGET_PARTITION" 2>/dev/null) == "part" ]] || die "The selected target is not a normal disk partition."
@@ -543,12 +543,37 @@ prepare_partition_plan() {
   existing_boot=$(awk -F: -v n="$TARGET_PART_NUM" -v e="$TARGET_END" -v b="$boot_sectors" -v a="$alignment_sectors" '
     $1 ~ /^[0-9]+$/ && $1 != n {
       s=$2; z=$3; sub(/s$/, "", s); sub(/s$/, "", z);
-      if (s == e+1 && (z-s+1) >= b-a && (z-s+1) <= b+a) found=$1
+      if (s == e+1 && (z-s+1) >= b-a && (z-s+1) <= b+a) { found=$1; count++ }
     }
-    END {print found}
-  ' <<<"$table")
-  [[ -z $existing_boot ]] ||
-    die "A roughly 2 GiB partition immediately follows the selected partition. This may be a /boot from an earlier attempt; refusing to split the target again."
+    END { if (count == 1) print found; else if (count > 1) exit 4 }
+  ' <<<"$table") || die "More than one partition could be mistaken for the existing /boot partition."
+  REUSE_BOOT_PARTITION=false
+  if [[ -n $existing_boot ]]; then
+    if [[ $TARGET_DISK =~ [0-9]$ ]]; then existing_boot_dev="${TARGET_DISK}p${existing_boot}"; else existing_boot_dev="${TARGET_DISK}${existing_boot}"; fi
+    existing_boot_start=$(awk -F: -v n="$existing_boot" '$1 == n {v=$2; sub(/s$/, "", v); print v}' <<<"$table")
+    existing_boot_end=$(awk -F: -v n="$existing_boot" '$1 == n {v=$3; sub(/s$/, "", v); print v}' <<<"$table")
+    existing_boot_type=$(lsblk -dnro PARTTYPE "$existing_boot_dev" 2>/dev/null | tr '[:upper:]' '[:lower:]')
+    existing_boot_fs=$(blkid -s TYPE -o value "$existing_boot_dev" 2>/dev/null || true)
+    if [[ $BOOT_FS == "FAT32" ]]; then
+      [[ $existing_boot_type == "0x0c" && $existing_boot_fs == "vfat" ]] ||
+        die "A 2 GiB partition follows the selected root, but it is not a verified FAT32/MBR /boot partition for Limine. Refusing to overwrite it."
+    else
+      [[ $existing_boot_type == "0x83" && $existing_boot_fs == "ext4" ]] ||
+        die "A 2 GiB partition follows the selected root, but it is not a verified ext4/MBR /boot partition for GRUB. Refusing to overwrite it."
+    fi
+    ! findmnt -rn -S "$existing_boot_dev" >/dev/null 2>&1 || die "The detected existing /boot partition $existing_boot_dev is mounted."
+    [[ -z $(lsblk -nrpo MOUNTPOINT "$existing_boot_dev" 2>/dev/null | awk 'NF {print; exit}') ]] || die "The detected existing /boot partition $existing_boot_dev or a child is mounted."
+    [[ $(lsblk -nrpo NAME "$existing_boot_dev" 2>/dev/null | wc -l) -eq 1 ]] || die "The detected existing /boot partition $existing_boot_dev has child devices; refusing to reuse it."
+    ! swapon --noheadings --show=NAME 2>/dev/null | awk '{$1=$1;print}' | grep -Fxq "$existing_boot_dev" || die "The detected existing /boot partition $existing_boot_dev is active swap."
+    BOOT_PART_NUM=$existing_boot
+    BOOT_PARTITION=$existing_boot_dev
+    BOOT_START=$existing_boot_start
+    BOOT_END=$existing_boot_end
+    ROOT_END=$TARGET_END
+    REUSE_BOOT_PARTITION=true
+    BOOT_PART_KIND=$([[ $existing_boot -ge 5 ]] && printf logical || printf primary)
+    printf 'Detected matching existing /boot partition %s; it will be reused and reformatted.\\n' "$BOOT_PARTITION"
+  fi
 
   first_partition_start=$(awk -F: '$1 ~ /^[0-9]+$/ {a=$2; sub(/s$/, "", a); if (min == "" || a < min) min=a} END {print min+0}' <<<"$table")
   (( first_partition_start > 0 )) || die "Could not determine the first partition boundary for MBR backup."
@@ -556,9 +581,11 @@ prepare_partition_plan() {
   (( MBR_BACKUP_SECTORS >= 1 )) || MBR_BACKUP_SECTORS=1
   (( MBR_BACKUP_SECTORS <= 16384 )) || MBR_BACKUP_SECTORS=16384
 
-  BOOT_END=$(( (TARGET_END + 1) / alignment_sectors * alignment_sectors - 1 ))
-  BOOT_START=$((BOOT_END - boot_sectors + 1))
-  ROOT_END=$((BOOT_START - 1))
+  if [[ ${REUSE_BOOT_PARTITION:-false} != true ]]; then
+    BOOT_END=$(( (TARGET_END + 1) / alignment_sectors * alignment_sectors - 1 ))
+    BOOT_START=$((BOOT_END - boot_sectors + 1))
+    ROOT_END=$((BOOT_START - 1))
+  fi
   root_sectors=$((ROOT_END - TARGET_START + 1))
   root_bytes=$((root_sectors * TARGET_SECTOR_SIZE))
   (( root_bytes >= 30 * 1024 * 1024 * 1024 )) ||
@@ -587,6 +614,7 @@ prepare_partition_plan() {
       die "The extended partition does not contain the entire selected logical partition. The installer will not resize the extended partition or touch another partition."
   fi
 
+  if [[ ${REUSE_BOOT_PARTITION:-false} != true ]]; then
   overlap=$(awk -F: -v n="$TARGET_PART_NUM" -v s="$BOOT_START" -v e="$BOOT_END" -v logical="$logical_target" -v extended="$extended_part_num" '
     $1 ~ /^[0-9]+$/ && $1 != n {
       a=$2; b=$3; sub(/s$/, "", a); sub(/s$/, "", b);
@@ -595,7 +623,9 @@ prepare_partition_plan() {
     END { print found+0 }
   ' <<<"$table")
   [[ $overlap == "0" ]] || die "The proposed /boot area overlaps another partition. No disk changes have been made."
+  fi
 
+  if [[ ${REUSE_BOOT_PARTITION:-false} != true ]]; then
   if (( TARGET_PART_NUM >= 5 )); then
     BOOT_PART_KIND="logical"
     max_logical=$(awk -F: '$1 ~ /^[0-9]+$/ && $1 >= 5 {if ($1 > max) max=$1} END {print max+0}' <<<"$table")
@@ -614,11 +644,16 @@ prepare_partition_plan() {
       fi
     done
   fi
-  [[ -n $BOOT_PART_NUM ]] || die "Could not reserve an MBR partition-table entry for /boot."
+  [[ ${REUSE_BOOT_PARTITION:-false} == true || -n $BOOT_PART_NUM ]] || die "Could not reserve an MBR partition-table entry for /boot."
+  fi
+  if [[ ${REUSE_BOOT_PARTITION:-false} != true ]]; then
   if [[ $TARGET_DISK =~ [0-9]$ ]]; then
     BOOT_PARTITION="${TARGET_DISK}p${BOOT_PART_NUM}"
   else
     BOOT_PARTITION="${TARGET_DISK}${BOOT_PART_NUM}"
+  fi
+  if [[ ${REUSE_BOOT_PARTITION:-false} != true ]]; then
+    if [[ $TARGET_DISK =~ [0-9]$ ]]; then BOOT_PARTITION="${TARGET_DISK}p${BOOT_PART_NUM}"; else BOOT_PARTITION="${TARGET_DISK}${BOOT_PART_NUM}"; fi
   fi
   ROOT_SIZE_LABEL=$(awk -v b="$root_bytes" 'BEGIN {printf "%.1f GiB", b/1024/1024/1024}')
 }
@@ -657,6 +692,12 @@ create_partition_layout() {
   dd if="$TARGET_DISK" of="$mbr_backup" bs=512 count="$MBR_BACKUP_SECTORS" status=none 2>>"$INSTALL_LOG" ||
     die "Could not back up the original MBR boot code and embedding area."
 
+  if [[ ${REUSE_BOOT_PARTITION:-false} == true ]]; then
+    set_install_progress 16 "Verified existing /boot partition; preserving partition boundaries..."
+    [[ -b $TARGET_PARTITION && -b $BOOT_PARTITION ]] || die "The selected root or detected /boot device node is missing."
+    printf 'Reusing existing /boot %s; no partition-table changes will be made.\\n' "$BOOT_PARTITION" | tee -a "$INSTALL_LOG" "$INSTALLER_LOG"
+    return 0
+  fi
   set_install_progress 12 "Preparing a complete MBR partition-table update..."
   if [[ $BOOT_FS == "FAT32" ]]; then boot_type="0c"; else boot_type="83"; fi
   if ! awk -v target="$TARGET_PARTITION" -v newpart="$BOOT_PARTITION" \
@@ -1984,7 +2025,7 @@ check_official_runtime() {
 prepare_partition_plan() {
   local pttype rm tran table target_line primary_count max_logical n
   local alignment_sectors boot_sectors root_sectors root_bytes overlap
-  local first_partition_start luks_type existing_boot extended_line logical_target extended_part_num extended_start extended_end
+  local first_partition_start existing_boot existing_boot_start existing_boot_end existing_boot_type existing_boot_fs existing_boot_dev extended_line logical_target extended_part_num extended_start extended_end
 
   [[ $TARGET_DISK != "unknown" && -b $TARGET_DISK ]] || die "Could not identify the parent disk for $TARGET_PARTITION."
   [[ $(lsblk -dnro TYPE "$TARGET_PARTITION" 2>/dev/null) == "part" ]] || die "The selected target is not a normal disk partition."
@@ -2039,12 +2080,37 @@ prepare_partition_plan() {
   existing_boot=$(awk -F: -v n="$TARGET_PART_NUM" -v e="$TARGET_END" -v b="$boot_sectors" -v a="$alignment_sectors" '
     $1 ~ /^[0-9]+$/ && $1 != n {
       s=$2; z=$3; sub(/s$/, "", s); sub(/s$/, "", z);
-      if (s == e+1 && (z-s+1) >= b-a && (z-s+1) <= b+a) found=$1
+      if (s == e+1 && (z-s+1) >= b-a && (z-s+1) <= b+a) { found=$1; count++ }
     }
-    END {print found}
-  ' <<<"$table")
-  [[ -z $existing_boot ]] ||
-    die "A roughly 2 GiB partition immediately follows the selected partition. This may be a /boot from an earlier attempt; refusing to split the target again."
+    END { if (count == 1) print found; else if (count > 1) exit 4 }
+  ' <<<"$table") || die "More than one partition could be mistaken for the existing /boot partition."
+  REUSE_BOOT_PARTITION=false
+  if [[ -n $existing_boot ]]; then
+    if [[ $TARGET_DISK =~ [0-9]$ ]]; then existing_boot_dev="${TARGET_DISK}p${existing_boot}"; else existing_boot_dev="${TARGET_DISK}${existing_boot}"; fi
+    existing_boot_start=$(awk -F: -v n="$existing_boot" '$1 == n {v=$2; sub(/s$/, "", v); print v}' <<<"$table")
+    existing_boot_end=$(awk -F: -v n="$existing_boot" '$1 == n {v=$3; sub(/s$/, "", v); print v}' <<<"$table")
+    existing_boot_type=$(lsblk -dnro PARTTYPE "$existing_boot_dev" 2>/dev/null | tr '[:upper:]' '[:lower:]')
+    existing_boot_fs=$(blkid -s TYPE -o value "$existing_boot_dev" 2>/dev/null || true)
+    if [[ $BOOT_FS == "FAT32" ]]; then
+      [[ $existing_boot_type == "0x0c" && $existing_boot_fs == "vfat" ]] ||
+        die "A 2 GiB partition follows the selected root, but it is not a verified FAT32/MBR /boot partition for Limine. Refusing to overwrite it."
+    else
+      [[ $existing_boot_type == "0x83" && $existing_boot_fs == "ext4" ]] ||
+        die "A 2 GiB partition follows the selected root, but it is not a verified ext4/MBR /boot partition for GRUB. Refusing to overwrite it."
+    fi
+    ! findmnt -rn -S "$existing_boot_dev" >/dev/null 2>&1 || die "The detected existing /boot partition $existing_boot_dev is mounted."
+    [[ -z $(lsblk -nrpo MOUNTPOINT "$existing_boot_dev" 2>/dev/null | awk 'NF {print; exit}') ]] || die "The detected existing /boot partition $existing_boot_dev or a child is mounted."
+    [[ $(lsblk -nrpo NAME "$existing_boot_dev" 2>/dev/null | wc -l) -eq 1 ]] || die "The detected existing /boot partition $existing_boot_dev has child devices; refusing to reuse it."
+    ! swapon --noheadings --show=NAME 2>/dev/null | awk '{$1=$1;print}' | grep -Fxq "$existing_boot_dev" || die "The detected existing /boot partition $existing_boot_dev is active swap."
+    BOOT_PART_NUM=$existing_boot
+    BOOT_PARTITION=$existing_boot_dev
+    BOOT_START=$existing_boot_start
+    BOOT_END=$existing_boot_end
+    ROOT_END=$TARGET_END
+    REUSE_BOOT_PARTITION=true
+    BOOT_PART_KIND=$([[ $existing_boot -ge 5 ]] && printf logical || printf primary)
+    printf 'Detected matching existing /boot partition %s; it will be reused and reformatted.\\n' "$BOOT_PARTITION"
+  fi
 
   first_partition_start=$(awk -F: '$1 ~ /^[0-9]+$/ {a=$2; sub(/s$/, "", a); if (min == "" || a < min) min=a} END {print min+0}' <<<"$table")
   (( first_partition_start > 0 )) || die "Could not determine the first partition boundary for MBR backup."
@@ -2052,9 +2118,11 @@ prepare_partition_plan() {
   (( MBR_BACKUP_SECTORS >= 1 )) || MBR_BACKUP_SECTORS=1
   (( MBR_BACKUP_SECTORS <= 16384 )) || MBR_BACKUP_SECTORS=16384
 
-  BOOT_END=$(( (TARGET_END + 1) / alignment_sectors * alignment_sectors - 1 ))
-  BOOT_START=$((BOOT_END - boot_sectors + 1))
-  ROOT_END=$((BOOT_START - 1))
+  if [[ ${REUSE_BOOT_PARTITION:-false} != true ]]; then
+    BOOT_END=$(( (TARGET_END + 1) / alignment_sectors * alignment_sectors - 1 ))
+    BOOT_START=$((BOOT_END - boot_sectors + 1))
+    ROOT_END=$((BOOT_START - 1))
+  fi
   root_sectors=$((ROOT_END - TARGET_START + 1))
   root_bytes=$((root_sectors * TARGET_SECTOR_SIZE))
   (( root_bytes >= 30 * 1024 * 1024 * 1024 )) ||
@@ -2083,6 +2151,7 @@ prepare_partition_plan() {
       die "The extended partition does not contain the entire selected logical partition. The installer will not resize the extended partition or touch another partition."
   fi
 
+  if [[ ${REUSE_BOOT_PARTITION:-false} != true ]]; then
   overlap=$(awk -F: -v n="$TARGET_PART_NUM" -v s="$BOOT_START" -v e="$BOOT_END" -v logical="$logical_target" -v extended="$extended_part_num" '
     $1 ~ /^[0-9]+$/ && $1 != n {
       a=$2; b=$3; sub(/s$/, "", a); sub(/s$/, "", b);
@@ -2091,7 +2160,9 @@ prepare_partition_plan() {
     END { print found+0 }
   ' <<<"$table")
   [[ $overlap == "0" ]] || die "The proposed /boot area overlaps another partition. No disk changes have been made."
+  fi
 
+  if [[ ${REUSE_BOOT_PARTITION:-false} != true ]]; then
   if (( TARGET_PART_NUM >= 5 )); then
     BOOT_PART_KIND="logical"
     max_logical=$(awk -F: '$1 ~ /^[0-9]+$/ && $1 >= 5 {if ($1 > max) max=$1} END {print max+0}' <<<"$table")
@@ -2110,11 +2181,16 @@ prepare_partition_plan() {
       fi
     done
   fi
-  [[ -n $BOOT_PART_NUM ]] || die "Could not reserve an MBR partition-table entry for /boot."
+  [[ ${REUSE_BOOT_PARTITION:-false} == true || -n $BOOT_PART_NUM ]] || die "Could not reserve an MBR partition-table entry for /boot."
+  fi
+  if [[ ${REUSE_BOOT_PARTITION:-false} != true ]]; then
   if [[ $TARGET_DISK =~ [0-9]$ ]]; then
     BOOT_PARTITION="${TARGET_DISK}p${BOOT_PART_NUM}"
   else
     BOOT_PARTITION="${TARGET_DISK}${BOOT_PART_NUM}"
+  fi
+  if [[ ${REUSE_BOOT_PARTITION:-false} != true ]]; then
+    if [[ $TARGET_DISK =~ [0-9]$ ]]; then BOOT_PARTITION="${TARGET_DISK}p${BOOT_PART_NUM}"; else BOOT_PARTITION="${TARGET_DISK}${BOOT_PART_NUM}"; fi
   fi
   ROOT_SIZE_LABEL=$(awk -v b="$root_bytes" 'BEGIN {printf "%.1f GiB", b/1024/1024/1024}')
 }
@@ -2153,6 +2229,12 @@ create_partition_layout() {
   dd if="$TARGET_DISK" of="$mbr_backup" bs=512 count="$MBR_BACKUP_SECTORS" status=none 2>>"$INSTALL_LOG" ||
     die "Could not back up the original MBR boot code and embedding area."
 
+  if [[ ${REUSE_BOOT_PARTITION:-false} == true ]]; then
+    set_install_progress 16 "Verified existing /boot partition; preserving partition boundaries..."
+    [[ -b $TARGET_PARTITION && -b $BOOT_PARTITION ]] || die "The selected root or detected /boot device node is missing."
+    printf 'Reusing existing /boot %s; no partition-table changes will be made.\\n' "$BOOT_PARTITION" | tee -a "$INSTALL_LOG" "$INSTALLER_LOG"
+    return 0
+  fi
   set_install_progress 12 "Preparing a complete MBR partition-table update..."
   if [[ $BOOT_FS == "FAT32" ]]; then boot_type="0c"; else boot_type="83"; fi
   if ! awk -v target="$TARGET_PARTITION" -v newpart="$BOOT_PARTITION" \
