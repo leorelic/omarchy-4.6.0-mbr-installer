@@ -108,7 +108,7 @@ filter_timezones() {
       TIMEZONE_MATCHES+=("$zone")
     fi
   done
-  (("${#TIMEZONE_MATCHES[@]}" > 0)) || TIMEZONE_MATCHES=("No matching timezone")
+  (("${#TIMEZONE_MATCHES[@]}" > 0)) || TIMEZONE_MATCHES=()
 }
 
 # Read a secret without echoing it; display only one asterisk per character.
@@ -191,7 +191,6 @@ read_secret_stars() {
     done
     frame_rule
     frame_line "$WHITE" "${STATUS_MESSAGE:-Enter a number, or type S to search.}"
-  fi
   elif [[ ${PAGE:-welcome} == summary ]]; then
     frame_line "$GREEN" "REVIEW INSTALLATION"
     frame_line "$WHITE" "Partition : ${TARGET_PARTITION:-unset} (${TARGET_SIZE:-?}, ${TARGET_FS:-unknown})"
