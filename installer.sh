@@ -407,6 +407,7 @@ prepare_partition_plan() {
     die "The selected partition is too small. Omarchy needs at least 30 GiB for encrypted root plus a separate 2 GiB /boot."
 
   logical_target=0
+  extended_part_num=""
   if (( TARGET_PART_NUM >= 5 )); then
     logical_target=1
     # Parted -m omits the MBR primary/logical/extended type column.
