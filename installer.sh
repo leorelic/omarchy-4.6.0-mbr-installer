@@ -702,7 +702,7 @@ def install_pre_mounted_limine(ctx):
     boot_device = storage.get("esp_device")
     if not boot_device:
         raise RuntimeError("protected BIOS install has no /boot device")
-    phases._install_limine_bios(ctx, SimpleNamespace(safe_dev_path=boot_device))
+    phases._install_limine_bios(ctx, SimpleNamespace(safe_dev_path=Path(boot_device)))
 
 phases._install_pre_mounted_limine = install_pre_mounted_limine
 
