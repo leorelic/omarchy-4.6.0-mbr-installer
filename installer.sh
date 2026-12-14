@@ -44,7 +44,7 @@ die() {
 
 [[ $EUID -eq 0 ]] || die "Run from the Arch live environment as root."
 [[ -f "$ISO" ]] || die "ISO not found beside installer.sh: $ISO"
-for cmd in lsblk findmnt sfdisk blkid timedatectl awk sed; do
+for cmd in lsblk findmnt sfdisk blkid timedatectl awk sed mount umount mkdir tee tail grep head find losetup python3 sha256sum; do
   command -v "$cmd" >/dev/null 2>&1 || die "Required command missing: $cmd"
 done
 
@@ -1503,7 +1503,7 @@ set_stage() {
 STATUS_MESSAGE="Starting safe preflight..."
 render
 set_stage 0 " OK " "Running as root; required utilities are available."
-set_stage 1 " OK " "Found ISO beside this script; automatic checksum scan disabled."
+set_stage 1 " OK " "ISO mounted read-only; live SquashFS and setup form located."
 
 if [[ $BOOT_MODE != "Legacy BIOS" ]]; then
   set_stage 2 "FAIL" "Reboot the live USB in Legacy/CSM mode."
@@ -1513,6 +1513,10 @@ if [[ $BOOT_MODE != "Legacy BIOS" ]]; then
   exit 1
 fi
 set_stage 2 " OK " "Legacy BIOS detected."
+STATUS_MESSAGE="Checking Omarchy 4.6.0 runtime and installation dependencies..."
+render
+check_official_runtime
+set_stage 1 " OK " "ISO, live runtime, installer engine, helpers and host dependencies verified."
 set_stage 3 " OK " "Block devices listed. No disk has been modified."
 set_stage 4 "WAIT" "Select a target partition and bootloader to run preflight checks."
 STATUS_MESSAGE="Ready. No partitions mounted, formatted, or changed."
@@ -2007,7 +2011,7 @@ check_official_runtime() {
   local version runtime_package="omarchy"
   for cmd in lsblk findmnt sfdisk blkid timedatectl awk sed grep head wc find dd \
     parted partprobe blockdev wipefs mkfs.fat mkfs.ext4 cryptsetup btrfs mount umount \
-    udevadm jq openssl arch-chroot pacman python3 losetup swapon; do
+    udevadm jq openssl arch-chroot pacman python3 losetup swapon sha256sum; do
     command -v "$cmd" >/dev/null 2>&1 || die "Required installation command missing: $cmd"
   done
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-iso-install ]] || die "Omarchy 4.6.0 installer runtime is missing from the mounted SquashFS."
