@@ -101,9 +101,9 @@ frame_rule() {
 
 # Load the exact keyboard labels, console maps and input-method metadata from Omarchy 4.6.0.
 OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
-if [[ -r /usr/share/omarchy-iso/setup-form.sh ]]; then
+if [[ -r /usr/share/omarchy/install/provisioning/setup-form.sh ]]; then
   # shellcheck disable=SC1091
-  source /usr/share/omarchy-iso/setup-form.sh
+  source /usr/share/omarchy/install/provisioning/setup-form.sh
 fi
 KEYBOARD_LABELS=()
 KEYBOARD_MAPS=()
@@ -253,6 +253,7 @@ TARGET_END=""
 TARGET_PART_NUM=""
 TARGET_SECTOR_SIZE=""
 BOOT_PART_KIND=""
+MBR_BACKUP_SECTORS=1
 SCRIPT_SOURCE_DISK=""
 LIVE_SOURCE_DISK=""
 PASSWORD_HASH=""
@@ -301,7 +302,7 @@ check_official_runtime() {
   [[ -x /usr/local/bin/omarchy-install-dashboard ]] || die "Omarchy installation dashboard is missing."
   [[ -x /usr/local/bin/omarchy-luks-calibrate ]] || die "Omarchy's LUKS calibration helper is missing."
   [[ -x /usr/local/bin/omarchy-wait-root-image-verify ]] || die "Omarchy's root-image verification helper is missing."
-  [[ -r /usr/share/omarchy-iso/setup-form.sh ]] || die "Omarchy 4.6.0 setup form is missing."
+  [[ -r /usr/share/omarchy/install/provisioning/setup-form.sh ]] || die "Omarchy 4.6.0 setup form is missing."
   [[ -r /usr/share/omarchy-iso/orchestrator/phases_impl.py ]] || die "Omarchy 4.6.0 installation engine is missing."
   [[ -s /run/archiso/bootmnt/arch/x86_64/omarchy-root.sfs ]] || die "Omarchy's root image is not available from the booted ISO."
 
@@ -361,6 +362,11 @@ prepare_partition_plan() {
     die "The disk's logical sector size is not supported by the aligned 2 GiB boot-partition layout."
   alignment_sectors=$((1048576 / TARGET_SECTOR_SIZE))
   boot_sectors=$((BOOT_SIZE_BYTES / TARGET_SECTOR_SIZE))
+  local first_partition_start
+  first_partition_start=$(awk -F: '$1 ~ /^[0-9]+$/ {a=$2; sub(/s$/, "", a); if (min == "" || a < min) min=a} END {print min+0}' <<<"$table")
+  (( first_partition_start > 0 )) || die "Could not determine the first partition boundary for MBR backup."
+  MBR_BACKUP_SECTORS=$((first_partition_start * TARGET_SECTOR_SIZE / 512))
+  (( MBR_BACKUP_SECTORS >= 1 )) || MBR_BACKUP_SECTORS=1
 
   # Keep the new boot partition inside the selected partition's old boundaries.
   # The root partition keeps its original start and partition number.
@@ -424,7 +430,7 @@ create_partition_layout() {
   local backup="$INSTALL_WORK_DIR/partition-table.before"
   local actual_line actual_num actual_end actual_root_end
   sfdisk --dump "$TARGET_DISK" >"$backup" 2>>"$INSTALL_LOG" || die "Could not back up the MBR partition table."
-  dd if="$TARGET_DISK" of="$INSTALL_WORK_DIR/mbr.before" bs=512 count=1 status=none 2>>"$INSTALL_LOG" ||
+  dd if="$TARGET_DISK" of="$INSTALL_WORK_DIR/mbr.before" bs=512 count="$MBR_BACKUP_SECTORS" status=none 2>>"$INSTALL_LOG" ||
     die "Could not back up the MBR boot sector."
 
   STATUS_MESSAGE="Resizing only $TARGET_PARTITION and creating the new $BOOT_FS /boot partition..."
@@ -820,11 +826,18 @@ if bootloader == "GRUB":
         # Preserve the previous MBR boot code if an NTFS/Windows partition is present.
         try:
             if ntfs_present:
+                backup_sectors = int(os.environ.get("OMARCHY_MBR_BACKUP_SECTORS", "1"))
                 subprocess.run(
                     ["dd", f"if={mbr_backup}", f"of={disk}", "bs=446", "count=1", "conv=notrunc", "status=none"],
                     check=True,
                 )
-                print("Restored the original MBR boot code to protect the existing Windows boot path.")
+                if backup_sectors > 1:
+                    subprocess.run(
+                        ["dd", f"if={mbr_backup}", f"of={disk}", "bs=512", "skip=1", "seek=1",
+                         "count", str(backup_sectors - 1), "conv=notrunc", "status=none"],
+                        check=True,
+                    )
+                print("Restored the original MBR boot code and embedding area to protect the existing boot path.")
             else:
                 subprocess.run(
                     ["arch-chroot", str(target), "mkdir", "-p", "/boot/limine"],
@@ -872,6 +885,7 @@ run_official_install() {
   export OMARCHY_BOOT_PARTITION="$BOOT_PARTITION"
   export OMARCHY_LUKS_UUID="$LUKS_UUID"
   export OMARCHY_MBR_BACKUP="$INSTALL_WORK_DIR/mbr.before"
+  export OMARCHY_MBR_BACKUP_SECTORS="$MBR_BACKUP_SECTORS"
 
   write_official_runner
   touch "$INSTALL_LOG"
