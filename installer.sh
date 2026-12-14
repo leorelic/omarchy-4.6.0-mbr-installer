@@ -10,7 +10,18 @@ IFS=$'\n\t'
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ISO="$SCRIPT_DIR/omarchy-4.6.0-x86.iso"
+INSTALLER_LOG="$SCRIPT_DIR/installer.log"
 APP_NAME="OMARCHY 4.6.0  /  MBR INSTALLER"
+
+# Keep a complete transcript beside installer.sh and the ISO, while still
+# sending the interface to the original terminal output.
+if ! : >>"$INSTALLER_LOG" 2>/dev/null; then
+  printf 'ERROR: Cannot write installer log beside the installer: %s\n' "$INSTALLER_LOG" >&2
+  exit 1
+fi
+exec 3>&1
+exec > >(tee -a "$INSTALLER_LOG" >&3) 2>&1
+printf '\n===== Omarchy 4.6.0 installer started: %s =====\n' "$(date --iso-8601=seconds 2>/dev/null || date)"
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -1071,7 +1082,7 @@ render() {
     frame_line "$WHITE" "Target: ${TARGET_PARTITION:-unset}"
     frame_line "$WHITE" "New /boot: ${BOOT_PARTITION:-pending} (${BOOT_FS:-unset}, ${BOOT_SIZE_LABEL})"
     frame_line "$WHITE" "Root: LUKS2 containing Btrfs"
-    frame_line "$WHITE" "Log: /var/log/omarchy-install.log"
+    frame_line "$WHITE" "Installer log: $INSTALLER_LOG"
   elif [[ ${PAGE:-welcome} == reboot ]]; then
     frame_line "$GREEN" "INSTALLATION COMPLETE"
     frame_line "$WHITE" "Omarchy 4.6.0 installation has finished."
@@ -1082,7 +1093,7 @@ render() {
     frame_line "$RED" "INSTALLATION FAILED"
     frame_line "$WHITE" "${STATUS_MESSAGE:-The installation did not complete.}"
     frame_rule
-    frame_line "$WHITE" "Log: /var/log/omarchy-install.log"
+    frame_line "$WHITE" "Installer log: $INSTALLER_LOG"
     frame_line "$WHITE" "Do not assume the target is bootable."
     frame_line "$WHITE" "Boot-code recovery depends on the selected bootloader; see the log."
   else
@@ -1297,7 +1308,7 @@ if $TTY_OK; then
               exit 0
             else
               PAGE=error
-              STATUS_MESSAGE="Installation failed. Review /var/log/omarchy-install.log before rebooting."
+              STATUS_MESSAGE="Installation failed. Review $INSTALLER_LOG before rebooting."
               render
               printf '\n\033[?25h'
               read -r -p "Press Enter to return to the shell... " _ </dev/tty
