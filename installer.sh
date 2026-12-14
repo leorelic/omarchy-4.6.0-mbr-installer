@@ -2753,6 +2753,32 @@ run_official_install() {
   # Prefer the exact 4.6.0 live-runtime helpers over the host PATH.
   export PATH="$LIVE_ROOT/usr/local/bin:$PATH"
 
+  # The official 4.6.0 orchestrator uses fixed /usr/share paths. Expose the
+  # exact directories from the mounted live runtime to host Python.
+  mount_omarchy_runtime_path() {
+    local source=$1 target=$2 label=$3
+    [[ -d $source ]] || die "Required Omarchy runtime directory is missing: $source"
+    if [[ -e $target ]]; then
+      [[ -d $target ]] || die "Cannot expose $label: $target exists and is not a directory."
+      [[ -z $(find "$target" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null) ]] ||
+        die "Cannot expose $label safely: $target is not empty."
+    else
+      mkdir -p "$target" || die "Could not create runtime mountpoint: $target"
+      case "$target" in
+        /usr/share/omarchy-iso) OMARCHY_ISO_PATH_DIR_CREATED=true ;;
+        /usr/share/omarchy) OMARCHY_PATH_DIR_CREATED=true ;;
+      esac
+    fi
+    mount --bind "$source" "$target" || die "Could not expose Omarchy runtime directory $source at $target."
+    case "$target" in
+      /usr/share/omarchy-iso) OMARCHY_ISO_PATH_BIND_OWNED=true ;;
+      /usr/share/omarchy) OMARCHY_PATH_BIND_OWNED=true ;;
+    esac
+  }
+
+  mount_omarchy_runtime_path "$LIVE_ROOT/usr/share/omarchy-iso" /usr/share/omarchy-iso "ISO orchestrator"
+  mount_omarchy_runtime_path "$LIVE_ROOT/usr/share/omarchy" /usr/share/omarchy "Omarchy runtime"
+
   export OMARCHY_PATH="/usr/share/omarchy"
   export OMARCHY_INSTALL="/usr/share/omarchy/install"
   if [[ -r $LIVE_ROOT/root/omarchy_mirror ]]; then export OMARCHY_MIRROR="$(cat "$LIVE_ROOT/root/omarchy_mirror")"; fi
