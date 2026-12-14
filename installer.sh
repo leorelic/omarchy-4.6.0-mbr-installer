@@ -31,7 +31,7 @@ die() {
   FAILURE_REASON="$message"
   FAILURE_EXIT_CODE=$rc
   FAILURE_STAGE="${STATUS_MESSAGE:-Preflight}"
-  FAILURE_LOG_TAIL="$(sed -E 's/\x1B\[[0-9;?]*[ -/]*[@-~]//g' "$INSTALLER_LOG" 2>/dev/null | sed '/^[[:space:]]*$/d' | tail -n 3 || true)"
+  FAILURE_LOG_TAIL="$(sed -E 's/\x1B\[[0-9;?]*[ -/]*[@-~]//g' "$INSTALLER_LOG" 2>/dev/null | sed '/^[[:space:]]*$/d' | tail -n 5 || true)"
   if [[ ${TTY_OK:-false} == true ]] && declare -F render >/dev/null 2>&1; then
     PAGE=error
     STATUS_MESSAGE="Stopped: $message"
@@ -1689,7 +1689,7 @@ if $TTY_OK; then
               FAILURE_REASON="Installation returned a non-zero status without a more specific stop message."
               FAILURE_EXIT_CODE=$install_rc
               FAILURE_STAGE="${STATUS_MESSAGE:-Installation}"
-              FAILURE_LOG_TAIL="$(sed -E 's/\x1B\[[0-9;?]*[ -/]*[@-~]//g' "$INSTALLER_LOG" 2>/dev/null | sed '/^[[:space:]]*$/d' | tail -n 3 || true)"
+              FAILURE_LOG_TAIL="$(sed -E 's/\x1B\[[0-9;?]*[ -/]*[@-~]//g' "$INSTALLER_LOG" 2>/dev/null | sed '/^[[:space:]]*$/d' | tail -n 5 || true)"
               PAGE=error
               STATUS_MESSAGE="Installation failed (exit code $install_rc)."
               render
@@ -3218,7 +3218,7 @@ if $TTY_OK; then
               FAILURE_REASON="Installation returned a non-zero status without a more specific stop message."
               FAILURE_EXIT_CODE=$install_rc
               FAILURE_STAGE="${STATUS_MESSAGE:-Installation}"
-              FAILURE_LOG_TAIL="$(sed -E 's/\x1B\[[0-9;?]*[ -/]*[@-~]//g' "$INSTALLER_LOG" 2>/dev/null | sed '/^[[:space:]]*$/d' | tail -n 3 || true)"
+              FAILURE_LOG_TAIL="$(sed -E 's/\x1B\[[0-9;?]*[ -/]*[@-~]//g' "$INSTALLER_LOG" 2>/dev/null | sed '/^[[:space:]]*$/d' | tail -n 5 || true)"
               PAGE=error
               STATUS_MESSAGE="Installation failed (exit code $install_rc)."
               render
