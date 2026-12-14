@@ -9,7 +9,7 @@
 set -Eeuo pipefail
 IFS=$'\n\t'
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")" && pwd -P)"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ISO="$SCRIPT_DIR/omarchy-4.6.0-x86.iso"
 APP_NAME="OMARCHY 4.6.0  /  MBR INSTALLER"
 
@@ -59,14 +59,14 @@ STAGE_NOTE=("Not started" "Not started" "Not started" "Not started" "Not started
 repeat_char() {
   local char=$1 count=$2
   printf -v REPEAT '%*s' "$count" ''
-  REPEAT=\${REPEAT// /$char}
+  REPEAT=${REPEAT// /$char}
   printf '%s' "$REPEAT"
 }
 
 fit_line() {
   local value=$1
-  if (("\${#value}" > INNER_W)); then
-    value="\${value:0:$((INNER_W - 3))}..."
+  if (("${#value}" > INNER_W)); then
+    value="${value:0:$((INNER_W - 3))}..."
   fi
   printf '│ %-*s │\n' "$INNER_W" "$value"
 }
@@ -87,16 +87,16 @@ render() {
   fit_line "Target    Not selected"
   printf '%s├%s┤\n' "$pad" "$(repeat_char '─' "$BOX_W")"
   printf '%s│ %-*s │\n' "$pad" "$INNER_W" "INSTALLATION STAGES"
-  for i in "\${!STAGES[@]}"; do
-    printf '%s│ %-*s │\n' "$pad" "$INNER_W" "[\${STAGE_STATE[i]}] \${STAGES[i]}"
-    printf '%s│ %-*s │\n' "$pad" "$INNER_W" "       \${STAGE_NOTE[i]}"
+  for i in "${!STAGES[@]}"; do
+    printf '%s│ %-*s │\n' "$pad" "$INNER_W" "[${STAGE_STATE[i]}] ${STAGES[i]}"
+    printf '%s│ %-*s │\n' "$pad" "$INNER_W" "       ${STAGE_NOTE[i]}"
   done
   printf '%s├%s┤\n' "$pad" "$(repeat_char '─' "$BOX_W")"
   printf '%s│ %-*s │\n' "$pad" "$INNER_W" "DETECTED STORAGE"
   while IFS= read -r line; do fit_line "$line"; done <<<"$DISK_ROWS"
   printf '%s├%s┤\n' "$pad" "$(repeat_char '─' "$BOX_W")"
   printf '%s│ %-*s │\n' "$pad" "$INNER_W" "STATUS"
-  fit_line "\${STATUS_MESSAGE:-Preparing...}"
+  fit_line "${STATUS_MESSAGE:-Preparing...}"
   printf '%s└%s┘\n' "$pad" "$(repeat_char '─' "$BOX_W")"
 }
 
