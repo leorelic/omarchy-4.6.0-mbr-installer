@@ -834,7 +834,7 @@ if bootloader == "GRUB":
                 if backup_sectors > 1:
                     subprocess.run(
                         ["dd", f"if={mbr_backup}", f"of={disk}", "bs=512", "skip=1", "seek=1",
-                         "count", str(backup_sectors - 1), "conv=notrunc", "status=none"],
+                         f"count={backup_sectors - 1}", "conv=notrunc", "status=none"],
                         check=True,
                     )
                 print("Restored the original MBR boot code and embedding area to protect the existing boot path.")
@@ -1808,7 +1808,7 @@ render() {
   if [[ ${PAGE:-welcome} == partition ]]; then
     frame_line "$GREEN" "SELECT INSTALLATION PARTITION"
     frame_line "$WHITE" "Choose the existing partition for Omarchy 4.6.0."
-    frame_line "$RED" "Selected partition will be erased and formatted as Btrfs."
+    frame_line "$RED" "Selected partition will be split into /boot and encrypted root, then erased."
     frame_rule
     if (("${#PARTITIONS[@]}" == 0)); then
       frame_line "$RED" "No partitions were detected."
