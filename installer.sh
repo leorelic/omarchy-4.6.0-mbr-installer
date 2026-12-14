@@ -120,6 +120,10 @@ render() {
   frame_rule
   frame_line "$GREEN" "STATUS"
   frame_line "$WHITE" "${STATUS_MESSAGE:-Preparing...}"
+  if [[ ${MENU_ACTIVE:-false} == true ]]; then
+    frame_line "$GREEN" " [ P ]  PROCEED          [ C ]  CANCEL"
+    frame_line "$WHITE" "Select with P or C."
+  fi
   printf '%s%s└%s┘%s\n' "$pad" "$RED" "$(repeat_char '─' "$((BOX_W - 2))")" "$RESET"
   printf '\033[J'
 }
@@ -146,14 +150,37 @@ fi
 set_stage 2 " OK " "Legacy BIOS detected."
 set_stage 3 " OK " "Block devices listed. No disk has been modified."
 set_stage 4 "WAIT" "Protected MBR installation engine is not yet connected."
-STATUS_MESSAGE="SAFE STOP — no partitions mounted, formatted, or changed."
+STATUS_MESSAGE="Ready. No partitions mounted, formatted, or changed."
+MENU_ACTIVE=true
 render
 
 if $TTY_OK; then
-  printf '\n\033[?25h'
-  read -r -p "Press Enter to exit..." _ </dev/tty
+  while true; do
+    IFS= read -r -n1 choice </dev/tty || choice=""
+    case "${choice,,}" in
+      p)
+        MENU_ACTIVE=false
+        STATUS_MESSAGE="Proceed selected. Installation setup is not connected yet."
+        set_stage 4 "WAIT" "Next checkpoint: choose the existing Linux partition."
+        render
+        printf '\\n\\033[?25h'
+        read -r -p "Press Enter to exit safely... " _ </dev/tty
+        exit 2
+        ;;
+      c)
+        MENU_ACTIVE=false
+        STATUS_MESSAGE="Cancelled by user. No disks were changed."
+        render
+        exit 0
+        ;;
+      *)
+        STATUS_MESSAGE="Invalid choice. Press P to proceed or C to cancel."
+        render
+        ;;
+    esac
+  done
 else
-  printf '%s\n' "Safe preflight complete; protected MBR installation is not implemented."
+  printf '%s\\n' "Interactive menu requires a terminal; no disks were changed."
+  exit 2
 fi
 
-exit 2
