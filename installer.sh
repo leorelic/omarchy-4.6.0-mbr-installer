@@ -64,11 +64,13 @@ cleanup() {
       fi
     fi
   fi
+  if [[ -n ${INSTALL_WORK_DIR:-} ]] && findmnt -rn -M "$INSTALL_WORK_DIR/iso" >/dev/null 2>&1; then umount "$INSTALL_WORK_DIR/iso" >/dev/null 2>&1 || true; fi
   if [[ -n ${LIVE_ROOT:-} ]] && findmnt -rn -M "$LIVE_ROOT" >/dev/null 2>&1; then umount "$LIVE_ROOT" >/dev/null 2>&1 || true; fi
   if [[ -n ${ISO_MOUNT:-} ]] && findmnt -rn -M "$ISO_MOUNT" >/dev/null 2>&1; then umount "$ISO_MOUNT" >/dev/null 2>&1 || true; fi
   if [[ -n ${INSTALL_WORK_DIR:-} && ! findmnt -rn -M "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1 ]]; then
     rm -rf "$INSTALL_WORK_DIR"
   fi
+  rm -rf /tmp/omarchy-mbr-installer
   if $ALT_SCREEN; then
     printf '\033[0m\033[?25h\033[?1049l'
   fi
@@ -135,11 +137,15 @@ frame_rule() {
 }
 
 # Mount the ISO and its live SquashFS in place. Nothing is extracted to disk.
-ISO_MOUNT="$INSTALL_WORK_DIR/iso"
-LIVE_ROOT="$INSTALL_WORK_DIR/live-root"
+RUNTIME_TMP="/tmp/omarchy-mbr-installer"
+ISO_MOUNT="$RUNTIME_TMP/iso"
+LIVE_ROOT="$RUNTIME_TMP/live-root"
 AIROOTFS=""
-mkdir -p "$ISO_MOUNT" "$LIVE_ROOT" || die "Could not create temporary ISO mountpoints."
+mkdir -p "$RUNTIME_TMP" "$ISO_MOUNT" "$LIVE_ROOT" "$INSTALL_WORK_DIR/iso" ||
+  die "Could not create temporary ISO mountpoints."
 mount -o loop,ro "$ISO" "$ISO_MOUNT" || die "Could not mount the Omarchy 4.6.0 ISO."
+mount --bind "$ISO_MOUNT" "$INSTALL_WORK_DIR/iso" ||
+  die "Could not expose the mounted ISO through the live runtime's /run."
 AIROOTFS="$ISO_MOUNT/arch/x86_64/airootfs.sfs"
 [[ -s $AIROOTFS ]] || die "Omarchy live filesystem not found at arch/x86_64/airootfs.sfs."
 mount -t squashfs -o loop,ro "$AIROOTFS" "$LIVE_ROOT" || die "Could not mount Omarchy's live SquashFS."
