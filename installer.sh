@@ -510,8 +510,9 @@ format_and_mount_target() {
   if ! printf '%s' "$PASSWORD" | /usr/local/bin/omarchy-luks-calibrate format "$TARGET_PARTITION" >>"$INSTALL_LOG" 2>&1; then
     die "Omarchy's LUKS2 formatting helper failed. Reboot before retrying."
   fi
-  cryptsetup open --persistent --allow-discards --perf-no_read_workqueue "$TARGET_PARTITION" omarchy_root >>"$INSTALL_LOG" 2>&1 ||
-    die "Could not open the new LUKS2 container."
+  if ! printf '%s' "$PASSWORD" | cryptsetup open --key-file=- --persistent --allow-discards --perf-no_read_workqueue "$TARGET_PARTITION" omarchy_root >>"$INSTALL_LOG" 2>&1; then
+    die "Could not open the new LUKS2 container with the installation password."
+  fi
   LUKS_UUID=$(cryptsetup luksUUID "$TARGET_PARTITION" 2>>"$INSTALL_LOG") ||
     die "Could not read the new LUKS UUID."
   [[ -n $LUKS_UUID ]] || die "Could not read the new LUKS UUID."
