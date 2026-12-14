@@ -31,7 +31,7 @@ fi
 cleanup() {
   unset PASSWORD PASSWORD_CONFIRM PASSWORD_HASH
   for secret_file in "${INSTALL_CONFIG:-}" "${INSTALL_CREDS:-}" "${INSTALL_RUNNER:-}"; do
-    [[ -n $secret_file ]] && rm -f -- "$secret_file"
+    if [[ -n $secret_file ]]; then rm -f -- "$secret_file"; fi
   done
   if $TTY_OK; then stty echo </dev/tty 2>/dev/null || true; fi
   if [[ -n ${INSTALL_WORK_DIR:-} ]]; then
