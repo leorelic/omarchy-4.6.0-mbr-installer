@@ -1020,7 +1020,6 @@ def verify_mounted_media(ctx):
     subprocess.run(["sha256sum", "-c", str(sums)],
                    cwd=str(mirror), check=True)
 phases.verify_install_medium = verify_mounted_media
-phases._live_keyrings_ready = lambda: False
 
 bootloader = os.environ.get("OMARCHY_CUSTOM_BOOTLOADER", "Limine")
 target = Path(os.environ.get("OMARCHY_TARGET_MOUNT", "/mnt"))
@@ -2611,7 +2610,6 @@ def verify_mounted_media(ctx):
     subprocess.run(["sha256sum", "-c", str(sums)],
                    cwd=str(mirror), check=True)
 phases.verify_install_medium = verify_mounted_media
-phases._live_keyrings_ready = lambda: False
 
 bootloader = os.environ.get("OMARCHY_CUSTOM_BOOTLOADER", "Limine")
 target = Path("/mnt")
