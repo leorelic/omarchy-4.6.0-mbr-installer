@@ -39,11 +39,6 @@ if [[ -d /sys/firmware/efi ]]; then
   die "This workflow is specifically for Legacy BIOS. Reboot the live USB in Legacy/CSM mode."
 fi
 
-info "Checking ISO integrity metadata"
-if command -v sha256sum >/dev/null; then
-  sha256sum "$ISO"
-fi
-
 cat <<'NOTICE'
 
 Important:
