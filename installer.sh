@@ -1191,19 +1191,7 @@ PY
   chmod 700 "$INSTALL_RUNNER" || die "Could not secure the temporary Omarchy installation runner."
 }
 
-render_dynamic() {
-  progress_icon_frame "$LAST_PM" "" "$(t progress.tipLine "$(current_tip)")"
-  render_xp_progress
-}'''
-if source.count(old_render) != 1:
-    raise SystemExit("Pinned Omarchy dashboard render function did not match")
-source = source.replace(old_render, new_render, 1)
-destination = Path(sys.argv[2])
-destination.write_text(source)
-destination.chmod(0o755)
-PY
-  [[ -x $destination ]] || die "Could not prepare the Omarchy progress dashboard."
-}
+
 
 run_official_install() {
   export OMARCHY_PATH="/usr/share/omarchy"
@@ -2702,19 +2690,7 @@ PY
   chmod 700 "$INSTALL_RUNNER" || die "Could not secure the temporary Omarchy installation runner."
 }
 
-render_dynamic() {
-  progress_icon_frame "$LAST_PM" "" "$(t progress.tipLine "$(current_tip)")"
-  render_xp_progress
-}'''
-if source.count(old_render) != 1:
-    raise SystemExit("Pinned Omarchy dashboard render function did not match")
-source = source.replace(old_render, new_render, 1)
-destination = Path(sys.argv[2])
-destination.write_text(source)
-destination.chmod(0o755)
-PY
-  [[ -x $destination ]] || die "Could not prepare the Omarchy progress dashboard."
-}
+
 
 run_official_install() {
   export OMARCHY_PATH="/usr/share/omarchy"
