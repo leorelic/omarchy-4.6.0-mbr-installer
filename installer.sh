@@ -196,6 +196,572 @@ generate_omarchy_hostname() {
     cut -c1-63
 }
 
+
+# All temporary credentials/configuration live on the live system's /run tmpfs.
+INSTALL_WORK_DIR="/run/omarchy-mbr-installer"
+INSTALL_CONFIG="$INSTALL_WORK_DIR/user_configuration.json"
+INSTALL_CREDS="$INSTALL_WORK_DIR/user_credentials.json"
+INSTALL_RUNNER="$INSTALL_WORK_DIR/run_official_installer.py"
+INSTALL_LOG="/var/log/omarchy-install.log"
+INSTALL_STATE="/run/omarchy-install/state.json"
+TARGET_MOUNT="/mnt"
+ROOT_MAPPER="/dev/mapper/omarchy_root"
+BOOT_SIZE_BYTES=$((2 * 1024 * 1024 * 1024))
+BOOT_SIZE_LABEL="2 GiB"
+ROOT_SIZE_LABEL="unknown"
+BOOT_PARTITION=""
+BOOT_PART_NUM=""
+ROOT_END=""
+BOOT_START=""
+BOOT_END=""
+TARGET_START=""
+TARGET_END=""
+TARGET_PART_NUM=""
+TARGET_SECTOR_SIZE=""
+BOOT_PART_KIND=""
+SCRIPT_SOURCE_DISK=""
+LIVE_SOURCE_DISK=""
+PASSWORD_HASH=""
+
+disk_for_source() {
+  local source=$1 type parent backing
+  source=\${source%%\\[*}
+  [[ -b $source ]] || return 1
+  type=$(lsblk -dnro TYPE "$source" 2>/dev/null | head -n1)
+  case "$type" in
+    disk) printf '%s\\n' "$source"; return 0 ;;
+    part)
+      parent=$(lsblk -dnro PKNAME "$source" 2>/dev/null | head -n1)
+      [[ -n $parent ]] && printf '/dev/%s\\n' "$parent"
+      return 0
+      ;;
+    loop)
+      backing=$(losetup -n -O BACK-FILE "$source" 2>/dev/null | head -n1)
+      [[ -n $backing ]] || return 1
+      source=$(findmnt -no SOURCE -T "$backing" 2>/dev/null | head -n1)
+      [[ -b $source ]] || return 1
+      type=$(lsblk -dnro TYPE "$source" 2>/dev/null | head -n1)
+      if [[ $type == part ]]; then
+        parent=$(lsblk -dnro PKNAME "$source" 2>/dev/null | head -n1)
+        [[ -n $parent ]] && printf '/dev/%s\\n' "$parent"
+      elif [[ $type == disk ]]; then
+        printf '%s\\n' "$source"
+      else
+        return 1
+      fi
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+check_official_runtime() {
+  local version
+  for cmd in parted partprobe blockdev sfdisk wipefs mkfs.fat mkfs.ext4 \
+    cryptsetup btrfs mount umount udevadm jq openssl arch-chroot pacman \
+    python3 findmnt losetup swapon; do
+    command -v "$cmd" >/dev/null 2>&1 || die "Required installation command missing: $cmd"
+  done
+
+  [[ -x /usr/local/bin/omarchy-iso-install ]] || die "This is not the Omarchy 4.6.0 live environment: omarchy-iso-install is missing."
+  [[ -x /usr/local/bin/omarchy-install-dashboard ]] || die "Omarchy installation dashboard is missing."
+  [[ -x /usr/local/bin/omarchy-luks-calibrate ]] || die "Omarchy's LUKS calibration helper is missing."
+  [[ -x /usr/local/bin/omarchy-wait-root-image-verify ]] || die "Omarchy's root-image verification helper is missing."
+  [[ -r /usr/share/omarchy-iso/setup-form.sh ]] || die "Omarchy 4.6.0 setup form is missing."
+  [[ -r /usr/share/omarchy-iso/orchestrator/phases_impl.py ]] || die "Omarchy 4.6.0 installation engine is missing."
+  [[ -s /run/archiso/bootmnt/arch/x86_64/omarchy-root.sfs ]] || die "Omarchy's root image is not available from the booted ISO."
+
+  version=$(pacman -Q omarchy 2>/dev/null | awk '{print $2}' | cut -d- -f1)
+  [[ $version == "4.6.0" ]] || die "Expected Omarchy 4.6.0 live media; detected package version: \${version:-unknown}."
+  [[ $(uname -m) == "x86_64" ]] || die "This MBR installer currently supports x86_64 only."
+
+  SCRIPT_SOURCE_DISK=$(disk_for_source "$(findmnt -no SOURCE -T "$SCRIPT_DIR" 2>/dev/null | head -n1)" || true)
+  LIVE_SOURCE_DISK=$(disk_for_source "$(findmnt -no SOURCE /run/archiso/bootmnt 2>/dev/null | head -n1)" || true)
+}
+
+prepare_partition_plan() {
+  local pttype rm tran table target_line primary_count max_logical n
+  local alignment_sectors boot_sectors root_sectors root_bytes overlap
+
+  [[ $TARGET_DISK != "unknown" && -b $TARGET_DISK ]] || die "Could not identify the parent disk for $TARGET_PARTITION."
+  [[ $(lsblk -dnro TYPE "$TARGET_PARTITION" 2>/dev/null) == "part" ]] || die "The selected target is not a normal disk partition."
+  pttype=$(lsblk -dnro PTTYPE "$TARGET_DISK" 2>/dev/null | head -n1)
+  [[ $pttype == "dos" || $pttype == "msdos" ]] || die "The target disk must use an MBR/DOS partition table; detected: \${pttype:-unknown}."
+
+  read -r rm tran < <(lsblk -dnro RM,TRAN "$TARGET_DISK" 2>/dev/null)
+  [[ $rm != "1" && $tran != "usb" ]] || die "The selected target is on a removable/USB disk. Choose the internal installation disk instead."
+  [[ $TARGET_DISK != "$SCRIPT_SOURCE_DISK" ]] || die "The selected target contains installer.sh. The installer USB is protected."
+  [[ $TARGET_DISK != "$LIVE_SOURCE_DISK" ]] || die "The selected target is the currently booted Omarchy installation medium."
+
+  if findmnt -rn -S "$TARGET_PARTITION" >/dev/null 2>&1; then
+    die "$TARGET_PARTITION is mounted. Unmount it before installing."
+  fi
+  if lsblk -nrpo MOUNTPOINT "$TARGET_PARTITION" 2>/dev/null | grep -q '[^[:space:]]'; then
+    die "$TARGET_PARTITION or one of its child devices is mounted."
+  fi
+  if swapon --noheadings --show=NAME 2>/dev/null | awk '{$1=$1;print}' | grep -Fxq "$TARGET_PARTITION"; then
+    die "$TARGET_PARTITION is active swap. Disable it before installing."
+  fi
+  [[ $(lsblk -nrpo NAME "$TARGET_PARTITION" 2>/dev/null | wc -l) -eq 1 ]] || die "$TARGET_PARTITION has child devices (such as LVM, RAID or an open encryption mapping). Refusing to alter it."
+
+  TARGET_PART_NUM=$(lsblk -dnro PARTN "$TARGET_PARTITION" 2>/dev/null | head -n1)
+  [[ $TARGET_PART_NUM =~ ^[0-9]+$ ]] || die "Could not read the selected partition number."
+  table=$(parted -m -s "$TARGET_DISK" unit s print 2>/dev/null) || die "Could not read the MBR partition table with parted."
+  target_line=$(awk -F: -v n="$TARGET_PART_NUM" '$1 == n {print $2 ":" $3}' <<<"$table")
+  [[ -n $target_line ]] || die "The selected partition was not found in the disk's partition table."
+  IFS=: read -r TARGET_START TARGET_END <<<"$target_line"
+  TARGET_START=\${TARGET_START%s}
+  TARGET_END=\${TARGET_END%s}
+  [[ $TARGET_START =~ ^[0-9]+$ && $TARGET_END =~ ^[0-9]+$ ]] || die "Could not read the selected partition's sector boundaries."
+
+  TARGET_SECTOR_SIZE=$(blockdev --getss "$TARGET_DISK")
+  (( TARGET_SECTOR_SIZE > 0 && 1048576 % TARGET_SECTOR_SIZE == 0 && BOOT_SIZE_BYTES % TARGET_SECTOR_SIZE == 0 )) ||
+    die "The disk's logical sector size is not supported by the aligned 2 GiB boot-partition layout."
+  alignment_sectors=$((1048576 / TARGET_SECTOR_SIZE))
+  boot_sectors=$((BOOT_SIZE_BYTES / TARGET_SECTOR_SIZE))
+
+  # Keep the new boot partition inside the selected partition's old boundaries.
+  # The root partition keeps its original start and partition number.
+  BOOT_END=$(( (TARGET_END + 1) / alignment_sectors * alignment_sectors - 1 ))
+  BOOT_START=$((BOOT_END - boot_sectors + 1))
+  ROOT_END=$((BOOT_START - 1))
+  root_sectors=$((ROOT_END - TARGET_START + 1))
+  root_bytes=$((root_sectors * TARGET_SECTOR_SIZE))
+  (( root_bytes >= 30 * 1024 * 1024 * 1024 )) ||
+    die "The selected partition is too small. Omarchy needs at least 30 GiB for encrypted root plus a separate 2 GiB /boot."
+
+  overlap=$(awk -F: -v n="$TARGET_PART_NUM" -v s="$BOOT_START" -v e="$BOOT_END" '
+    $1 ~ /^[0-9]+$/ && $1 != n {
+      a=$2; b=$3; sub(/s$/, "", a); sub(/s$/, "", b);
+      if (a <= e && b >= s) found=1
+    }
+    END { print found+0 }
+  ' <<<"$table")
+  [[ $overlap == "0" ]] || die "The proposed /boot area overlaps another partition. No disk changes have been made."
+
+  if (( TARGET_PART_NUM >= 5 )); then
+    BOOT_PART_KIND="logical"
+    max_logical=$(awk -F: '$1 ~ /^[0-9]+$/ && $1 >= 5 {if ($1 > max) max=$1} END {print max+0}' <<<"$table")
+    (( max_logical == TARGET_PART_NUM )) ||
+      die "The selected MBR logical partition is not the last logical partition. Creating /boot here could renumber existing partitions, so the installer will not proceed."
+    BOOT_PART_NUM=$((max_logical + 1))
+  else
+    BOOT_PART_KIND="primary"
+    primary_count=$(awk -F: '$1 ~ /^[1-4]$/ {n++} END {print n+0}' <<<"$table")
+    (( primary_count < 4 )) ||
+      die "All four MBR primary partition entries are occupied. A separate /boot partition cannot be added safely."
+    for n in 1 2 3 4; do
+      if ! awk -F: -v n="$n" '$1 == n {found=1} END {exit !found}' <<<"$table"; then
+        BOOT_PART_NUM=$n
+        break
+      fi
+    done
+  fi
+  [[ -n $BOOT_PART_NUM ]] || die "Could not reserve an MBR partition-table entry for /boot."
+
+  if [[ $TARGET_DISK =~ [0-9]$ ]]; then
+    BOOT_PARTITION="\${TARGET_DISK}p\${BOOT_PART_NUM}"
+  else
+    BOOT_PARTITION="\${TARGET_DISK}\${BOOT_PART_NUM}"
+  fi
+  ROOT_SIZE_LABEL=$(awk -v b="$root_bytes" 'BEGIN {printf "%.1f GiB", b/1024/1024/1024}')
+}
+
+verify_install_media() {
+  STATUS_MESSAGE="Verifying the Omarchy 4.6.0 root image before touching the disk..."
+  render
+  mkdir -p "$INSTALL_WORK_DIR" /var/log
+  chmod 700 "$INSTALL_WORK_DIR"
+  if ! /usr/local/bin/omarchy-wait-root-image-verify >>"$INSTALL_LOG" 2>&1; then
+    die "Omarchy's root-image verification failed. No partitions have been changed. See $INSTALL_LOG."
+  fi
+}
+
+create_partition_layout() {
+  local backup="$INSTALL_WORK_DIR/partition-table.before"
+  sfdisk --dump "$TARGET_DISK" >"$backup" || die "Could not back up the MBR partition table."
+  dd if="$TARGET_DISK" of="$INSTALL_WORK_DIR/mbr.before" bs=512 count=1 status=none 2>/dev/null ||
+    die "Could not back up the MBR boot sector."
+
+  STATUS_MESSAGE="Resizing only $TARGET_PARTITION and creating the new $BOOT_FS /boot partition..."
+  render
+  if ! parted -s "$TARGET_DISK" unit s resizepart "$TARGET_PART_NUM" "\${ROOT_END}s"; then
+    sfdisk --force "$TARGET_DISK" <"$backup" >/dev/null 2>&1 || true
+    partprobe "$TARGET_DISK" >/dev/null 2>&1 || true
+    die "Could not safely shorten the selected partition. No filesystem has been formatted."
+  fi
+  if ! parted -s "$TARGET_DISK" unit s mkpart "$BOOT_PART_KIND" "$BOOT_FS" "\${BOOT_START}s" "\${BOOT_END}s"; then
+    sfdisk --force "$TARGET_DISK" <"$backup" >/dev/null 2>&1 || true
+    partprobe "$TARGET_DISK" >/dev/null 2>&1 || true
+    udevadm settle >/dev/null 2>&1 || true
+    die "Could not create the new /boot partition. The original partition table was restored where possible."
+  fi
+  partprobe "$TARGET_DISK" || die "The partition table was written, but the kernel could not reload it. Reboot the live USB before continuing."
+  udevadm settle
+  [[ -b $TARGET_PARTITION && -b $BOOT_PARTITION ]] ||
+    die "The new partition device nodes did not appear. Reboot the live USB; do not rerun formatting commands."
+}
+
+format_and_mount_target() {
+  local top="/run/omarchy-mbr-installer/btrfs-top"
+  STATUS_MESSAGE="Formatting the new /boot partition and creating the encrypted root..."
+  render
+  wipefs -af "$TARGET_PARTITION" "$BOOT_PARTITION"
+
+  if [[ $BOOT_FS == "FAT32" ]]; then
+    mkfs.fat -F 32 -n OMARCHY_BOOT "$BOOT_PARTITION"
+  else
+    mkfs.ext4 -F -L OMARCHY_BOOT "$BOOT_PARTITION"
+  fi
+
+  printf '%s' "$PASSWORD" | /usr/local/bin/omarchy-luks-calibrate format "$TARGET_PARTITION"
+  cryptsetup open --persistent --allow-discards --perf-no_read_workqueue "$TARGET_PARTITION" omarchy_root
+  LUKS_UUID=$(cryptsetup luksUUID "$TARGET_PARTITION")
+  [[ -n $LUKS_UUID ]] || die "Could not read the new LUKS UUID."
+
+  mkfs.btrfs -f -K -L omarchy_root "$ROOT_MAPPER"
+  mkdir -p "$top"
+  mount -o subvolid=5 "$ROOT_MAPPER" "$top"
+  btrfs subvolume create "$top/@"
+  btrfs subvolume create "$top/@home"
+  btrfs subvolume create "$top/@log"
+  btrfs subvolume create "$top/@pkg"
+  umount "$top"
+
+  mkdir -p "$TARGET_MOUNT"
+  mount -o noatime,compress=zstd:1,subvol=@ "$ROOT_MAPPER" "$TARGET_MOUNT"
+  mkdir -p "$TARGET_MOUNT/home" "$TARGET_MOUNT/var/log" "$TARGET_MOUNT/var/cache/pacman/pkg" "$TARGET_MOUNT/boot"
+  mount -o noatime,compress=zstd:1,subvol=@home "$ROOT_MAPPER" "$TARGET_MOUNT/home"
+  mount -o noatime,compress=zstd:1,subvol=@log "$ROOT_MAPPER" "$TARGET_MOUNT/var/log"
+  mount -o noatime,compress=zstd:1,subvol=@pkg "$ROOT_MAPPER" "$TARGET_MOUNT/var/cache/pacman/pkg"
+  if [[ $BOOT_FS == "FAT32" ]]; then
+    mount -t vfat "$BOOT_PARTITION" "$TARGET_MOUNT/boot"
+  else
+    mount -t ext4 "$BOOT_PARTITION" "$TARGET_MOUNT/boot"
+  fi
+}
+
+write_official_install_config() {
+  local runtime_package="omarchy" settings_package="omarchy-settings"
+  if [[ -r /usr/share/omarchy-iso/package-targets ]]; then
+    # shellcheck disable=SC1091
+    source /usr/share/omarchy-iso/package-targets
+    runtime_package=\${OMARCHY_RUNTIME_PACKAGE:-$runtime_package}
+    settings_package=\${OMARCHY_SETTINGS_PACKAGE:-$settings_package}
+  fi
+
+  PASSWORD_HASH=$(printf '%s' "$PASSWORD" | openssl passwd -6 -stdin)
+  [[ -n $PASSWORD_HASH ]] || die "Could not create the SHA-512 password hash."
+
+  jq -n \
+    --arg username "$USERNAME" \
+    --arg password "$PASSWORD" \
+    --arg password_hash "$PASSWORD_HASH" \
+    --arg hostname "$HOSTNAME" \
+    --arg timezone "$TIMEZONE" \
+    --arg keyboard "$KEYBOARD_MAP" \
+    --arg input_method "\${KEYBOARD_INPUT_METHOD:-none}" \
+    --arg xkb_layout "\${KEYBOARD_XKB_LAYOUT:-}" \
+    --arg boot "$BOOT_PARTITION" \
+    --arg root "$TARGET_PARTITION" \
+    --arg luks_uuid "$LUKS_UUID" \
+    --arg runtime "$runtime_package" \
+    --arg settings "$settings_package" \
+    '{
+      "app_config": null,
+      "archinstall-language": "English",
+      "auth_config": {},
+      "audio_config": {"audio":"pipewire"},
+      "bootloader_config": {"bootloader":"Limine","uki":false,"removable":false},
+      "custom_commands": [],
+      "omarchy_install": {
+        "input_method": $input_method,
+        "input_xkb_layout": $xkb_layout,
+        "language": "en",
+        "mode": "protected",
+        "target_mount": "/mnt",
+        "boot": {
+          "loader": "limine",
+          "esp_mount": "/boot",
+          "esp_path": "/EFI/limine",
+          "efi_binary": "limine_x64.efi",
+          "enable_fallback": true
+        },
+        "storage": {
+          "esp_device": $boot,
+          "root_device": $root,
+          "root_mapper": "/dev/mapper/omarchy_root",
+          "luks_uuid": $luks_uuid,
+          "kernel": "linux-omarchy"
+        }
+      },
+      "disk_config": {"config_type":"pre_mounted_config","mountpoint":"/mnt"},
+      "hostname": $hostname,
+      "kernels": ["linux-omarchy"],
+      "network_config": {"type":"iso"},
+      "ntp": true,
+      "parallel_downloads": 8,
+      "script": null,
+      "services": [],
+      "swap": true,
+      "timezone": $timezone,
+      "locale_config": {
+        "kb_layout": $keyboard,
+        "sys_enc": "UTF-8",
+        "sys_lang": "en_US.UTF-8"
+      },
+      "mirror_config": {
+        "custom_repositories": [],
+        "custom_servers": [
+          {"url":"https://mirror.omarchy.org/$repo/os/$arch"},
+          {"url":"https://mirror.rackspace.com/archlinux/$repo/os/$arch"},
+          {"url":"https://geo.mirror.pkgbuild.com/$repo/os/$arch"}
+        ],
+        "mirror_regions": {},
+        "optional_repositories": []
+      },
+      "packages": ["base-devel","git","omarchy-keyring",$settings,$runtime],
+      "profile_config": {"gfx_driver":null,"greeter":null,"profile":{}},
+      "version": "3.0.9"
+    }' >"$INSTALL_CONFIG"
+
+  jq -n \
+    --arg username "$USERNAME" \
+    --arg password "$PASSWORD" \
+    --arg password_hash "$PASSWORD_HASH" \
+    '{
+      "encryption_password": $password,
+      "root_enc_password": $password_hash,
+      "users": [{
+        "enc_password": $password_hash,
+        "groups": [],
+        "sudo": true,
+        "username": $username
+      }]
+    }' >"$INSTALL_CREDS"
+  chmod 600 "$INSTALL_CONFIG" "$INSTALL_CREDS"
+}
+
+write_official_runner() {
+  cat >"$INSTALL_RUNNER" <<'PY'
+import os
+import sys
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+os.chdir("/usr/share/omarchy-iso")
+sys.path.insert(0, "/usr/share/omarchy-iso")
+
+import orchestrator.phases_impl as phases
+from orchestrator import archinstall_adapter as arch
+
+bootloader = os.environ.get("OMARCHY_CUSTOM_BOOTLOADER", "Limine")
+target = Path("/mnt")
+
+# The official pre-mounted Limine routine assumes UEFI. Reuse Omarchy's own
+# BIOS installer for the prepared /boot partition instead.
+original_pre_mounted_limine = phases._install_pre_mounted_limine
+
+def install_pre_mounted_limine(ctx):
+    if arch.has_uefi():
+        return original_pre_mounted_limine(ctx)
+    storage = phases._storage_intent(ctx)
+    boot_device = storage.get("esp_device")
+    if not boot_device:
+        raise RuntimeError("protected BIOS install has no /boot device")
+    phases._install_limine_bios(ctx, SimpleNamespace(safe_dev_path=boot_device))
+
+phases._install_pre_mounted_limine = install_pre_mounted_limine
+
+if bootloader == "GRUB":
+    original_write_fstab = phases._write_pre_mounted_fstab
+    original_validate_fstab = phases._validate_pre_mounted_filesystems
+
+    def write_ext4_fstab(ctx):
+        original_write_fstab(ctx)
+        fstab = ctx.target / "etc/fstab"
+        lines = []
+        for line in fstab.read_text().splitlines():
+            fields = line.split()
+            if len(fields) >= 6 and fields[1] == "/boot":
+                fields[2] = "ext4"
+                fields[3] = "defaults"
+                fields[5] = "2"
+                line = "\t".join(fields)
+            lines.append(line)
+        fstab.write_text("\n".join(lines) + "\n")
+
+    def validate_ext4_fstab(ctx):
+        fstab = ctx.target / "etc/fstab"
+        original_text = fstab.read_text()
+        temporary_lines = []
+        for line in original_text.splitlines():
+            fields = line.split()
+            if len(fields) >= 6 and fields[1] == "/boot":
+                fields[2] = "vfat"
+                fields[3] = "umask=0077"
+                fields[5] = "2"
+                line = "\t".join(fields)
+            temporary_lines.append(line)
+        fstab.write_text("\n".join(temporary_lines) + "\n")
+        try:
+            original_validate_fstab(ctx)
+        finally:
+            fstab.write_text(original_text)
+        result = subprocess.run(
+            ["findmnt", "-n", "-o", "FSTYPE", str(ctx.target / "boot")],
+            capture_output=True, text=True, check=True,
+        )
+        if result.stdout.strip() != "ext4":
+            raise RuntimeError(f"GRUB /boot must be ext4, found {result.stdout.strip()!r}")
+
+    phases._write_pre_mounted_fstab = write_ext4_fstab
+    phases._validate_pre_mounted_filesystems = validate_ext4_fstab
+
+import orchestrator.main as installer_main
+
+result = installer_main.main()
+if result != 0:
+    raise SystemExit(result)
+
+if bootloader == "GRUB":
+    disk = os.environ["OMARCHY_TARGET_DISK"]
+    boot_partition = os.environ["OMARCHY_BOOT_PARTITION"]
+    luks_uuid = os.environ["OMARCHY_LUKS_UUID"]
+    try:
+        if not (target / "usr/bin/grub-install").is_file():
+            subprocess.run(
+                ["arch-chroot", str(target), "pacman", "-S", "--noconfirm", "--needed", "grub", "os-prober"],
+                check=True,
+            )
+
+        cmdline_path = target / "etc/kernel/cmdline"
+        if not cmdline_path.is_file():
+            raise RuntimeError(f"{cmdline_path} is missing")
+        cmdline = " ".join(cmdline_path.read_text().split())
+        required = (
+            f"cryptdevice=UUID={luks_uuid}:omarchy_root",
+            "root=/dev/mapper/omarchy_root",
+            "rootflags=subvol=@",
+        )
+        for token in required:
+            if token not in cmdline:
+                raise RuntimeError(f"Omarchy kernel command line is missing {token!r}")
+
+        kernel_files = sorted((target / "boot").glob("vmlinuz-*"))
+        if not kernel_files:
+            subprocess.run(["arch-chroot", str(target), "mkinitcpio", "-P"], check=True)
+            kernel_files = sorted((target / "boot").glob("vmlinuz-*"))
+        if not kernel_files:
+            raise RuntimeError("No kernel image was produced in /boot")
+        kernel_file = kernel_files[0].name
+        kernel_suffix = kernel_file.removeprefix("vmlinuz-")
+        initrd = target / "boot" / f"initramfs-{kernel_suffix}.img"
+        if not initrd.is_file():
+            raise RuntimeError(f"Matching initramfs is missing: {initrd.name}")
+
+        boot_uuid = subprocess.check_output(
+            ["blkid", "-s", "UUID", "-o", "value", boot_partition], text=True
+        ).strip()
+        if not boot_uuid:
+            raise RuntimeError("Could not read the ext4 /boot UUID")
+
+        grub_dir = target / "etc/grub.d"
+        grub_dir.mkdir(parents=True, exist_ok=True)
+        custom = grub_dir / "09_omarchy"
+        custom.write_text(
+            "#!/bin/sh\n"
+            "cat <<'OMARCHY_GRUB_EOF'\n"
+            "menuentry 'Omarchy 4.6.0' --class arch --class gnu-linux --class gnu {\n"
+            "    insmod part_msdos\n"
+            "    insmod ext2\n"
+            f"    search --no-floppy --fs-uuid --set=root {boot_uuid}\n"
+            f"    linux /{kernel_file} {cmdline}\n"
+            f"    initrd /{initrd.name}\n"
+            "}\n"
+            "OMARCHY_GRUB_EOF\n"
+        )
+        custom.chmod(0o755)
+
+        defaults = target / "etc/default/grub"
+        with defaults.open("a") as stream:
+            stream.write(
+                "\n# Omarchy 4.6.0 MBR installer\n"
+                "GRUB_DEFAULT=0\n"
+                "GRUB_TIMEOUT=5\n"
+                "GRUB_DISABLE_LINUX_UUID=true\n"
+                "GRUB_DISABLE_OS_PROBER=false\n"
+                f'GRUB_CMDLINE_LINUX="{cmdline}"\n'
+            )
+
+        subprocess.run(
+            ["arch-chroot", str(target), "grub-install", "--target=i386-pc", "--recheck", disk],
+            check=True,
+        )
+        subprocess.run(
+            ["arch-chroot", str(target), "grub-mkconfig", "-o", "/boot/grub/grub.cfg"],
+            check=True,
+        )
+
+        grub_cfg = target / "boot/grub/grub.cfg"
+        generated = grub_cfg.read_text()
+        if "menuentry 'Omarchy 4.6.0'" not in generated or f"cryptdevice=UUID={luks_uuid}:omarchy_root" not in generated:
+            raise RuntimeError("Generated GRUB configuration does not contain the encrypted Omarchy boot entry")
+        print("GRUB BIOS installation and encrypted Omarchy menu entry verified.")
+    except Exception:
+        # The official Limine BIOS installation remains the recovery path if GRUB fails.
+        try:
+            subprocess.run(
+                ["arch-chroot", str(target), "limine", "bios-install", disk],
+                check=True,
+            )
+            print("GRUB setup failed; restored Omarchy's Limine BIOS boot code as a fallback.")
+        except Exception as fallback_error:
+            print(f"WARNING: Limine fallback also failed: {fallback_error}", file=sys.stderr)
+        raise
+
+sys.exit(0)
+PY
+  chmod 700 "$INSTALL_RUNNER"
+}
+
+run_official_install() {
+  export OMARCHY_INSTALL_CONFIG="$INSTALL_CONFIG"
+  export OMARCHY_INSTALL_CREDS="$INSTALL_CREDS"
+  export OMARCHY_INSTALL_LOG_FILE="$INSTALL_LOG"
+  export OMARCHY_ISO_LANGUAGE="en"
+  export OMARCHY_DASHBOARD_TTY="$(tty)"
+  export OMARCHY_CUSTOM_BOOTLOADER="$BOOTLOADER"
+  export OMARCHY_TARGET_DISK="$TARGET_DISK"
+  export OMARCHY_BOOT_PARTITION="$BOOT_PARTITION"
+  export OMARCHY_LUKS_UUID="$LUKS_UUID"
+
+  write_official_runner
+  touch "$INSTALL_LOG"
+  mkdir -p /run/omarchy-install
+  /usr/local/bin/omarchy-install-dashboard \
+    "$INSTALL_LOG" "$INSTALL_STATE" -- /usr/bin/python3 "$INSTALL_RUNNER"
+}
+
+perform_installation() {
+  check_official_runtime
+  prepare_partition_plan
+  PASSWORD_HASH=$(printf '%s' "$PASSWORD" | openssl passwd -6 -stdin)
+  [[ -n $PASSWORD_HASH ]] || die "Could not create the SHA-512 password hash."
+
+  verify_install_media
+  create_partition_layout
+  format_and_mount_target
+  write_official_install_config
+  unset PASSWORD PASSWORD_CONFIRM PASSWORD_HASH
+
+  STATUS_MESSAGE="Handing the prepared target to Omarchy 4.6.0..."
+  PAGE=progress
+  render
+  run_official_install
+}
+
 render() {
   $TTY_OK || return 0
   local i left line
