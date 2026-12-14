@@ -164,21 +164,31 @@ generate_omarchy_hostname() {
       model=$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)
     fi
   fi
-  local slugged
-  slugged=$(printf '%s' "${vendor%% *}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')
-  first=$slugged
-  case "$first" in
-    asustek) maker=asus ;;
-    micro-star) maker=msi ;;
-    hewlett-packard) maker=hp ;;
-    *) maker=$first ;;
+  case "${vendor,,} ${model,,}" in
+    *qemu*|*virtualbox*|*vmware*|*"virtual machine"*|*kvm*|*parallels*|*bochs*|*"xen "*)
+      maker=vm
+      model=""
+      ;;
+    *)
+      case "${vendor,,}" in *"to be filled"*|*"system manufacturer"*|*"default string"*|*"not applicable"*) vendor="" ;; esac
+      case "${model,,}" in *"to be filled"*|*"system product name"*|*"default string"*|*"not applicable"*) model="" ;; esac
+      first=$(printf '%s' "${vendor%% *}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')
+      case "$first" in
+        asustek) maker=asus ;;
+        micro-star) maker=msi ;;
+        hewlett-packard) maker=hp ;;
+        *) maker=$first ;;
+      esac
+      model=$(sed -E 's/\([^)]*\)//g' <<<"$model" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/ /g')
+      read -r -a words <<<"$model"
+      if [[ ${words[0]:-} == "$maker" || ${words[0]:-} == "$first" ]]; then
+        words=("${words[@]:1}")
+      fi
+      model="${words[0]:-}${words[1]:-}"
+      maker=${maker:0:12}
+      model=${model:0:16}
+      ;;
   esac
-  model=$(sed -E 's/\([^)]*\)//g' <<<"$model" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/ /g')
-  read -r -a words <<<"$model"
-  if [[ ${words[0]:-} == "$maker" || ${words[0]:-} == "$first" ]]; then
-    words=("${words[@]:1}")
-  fi
-  model="${words[0]:-}${words[1]:-}"
   [[ -n $maker$model ]] || maker=omarchy
   printf '%s %s%s\n' "$user" "$maker" "$model" |
     tr '[:upper:]' '[:lower:]' |
@@ -249,6 +259,7 @@ render() {
       shown=$((shown + 1))
     done
     frame_line "$WHITE" "Search: ${KEYBOARD_FILTER:-all layouts}"
+    (("${#KEYBOARD_MATCH_LABELS[@]}" > 0)) || frame_line "$RED" "No matches. Search again with S."
     frame_rule
     frame_line "$WHITE" "${STATUS_MESSAGE:-Select a layout number.}"
   elif [[ ${PAGE:-welcome} == timezone ]]; then
@@ -256,6 +267,7 @@ render() {
     frame_line "$WHITE" "Search the official system timezone list."
     frame_rule
     frame_line "$WHITE" "Search: ${TIMEZONE_FILTER:-all timezones}"
+    (("${#TIMEZONE_MATCHES[@]}" > 0)) || frame_line "$RED" "No matches. Search again with S."
     local shown=0
     for i in "${!TIMEZONE_MATCHES[@]}"; do
       (( shown < 8 )) || break
