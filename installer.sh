@@ -57,6 +57,10 @@ LIVE_ROOT_OWNED=false
 LIVE_LOG_BIND_OWNED=false
 LIVE_TARGET_BIND_OWNED=false
 BTRFS_TOP_OWNED=false
+OMARCHY_ISO_PATH_BIND_OWNED=false
+OMARCHY_PATH_BIND_OWNED=false
+OMARCHY_ISO_PATH_DIR_CREATED=false
+OMARCHY_PATH_DIR_CREATED=false
 if $TTY_OK; then
   printf '\033[?1049h\033[?25l'
   ALT_SCREEN=true
@@ -85,6 +89,22 @@ cleanup() {
   if [[ ${LIVE_TARGET_BIND_OWNED:-false} == true ]]; then
     if umount -R "$LIVE_ROOT/mnt" >/dev/null 2>&1; then LIVE_TARGET_BIND_OWNED=false
     else printf 'WARNING: could not unmount %s; leaving its mount tree untouched.\n' "$LIVE_ROOT/mnt" >&2; fi
+  fi
+
+  # Remove only the runtime paths this invocation bind-mounted.
+  if [[ ${OMARCHY_PATH_BIND_OWNED:-false} == true ]]; then
+    if umount /usr/share/omarchy >/dev/null 2>&1; then OMARCHY_PATH_BIND_OWNED=false
+    else printf 'WARNING: could not unmount /usr/share/omarchy.\n' >&2; fi
+  fi
+  if [[ ${OMARCHY_ISO_PATH_BIND_OWNED:-false} == true ]]; then
+    if umount /usr/share/omarchy-iso >/dev/null 2>&1; then OMARCHY_ISO_PATH_BIND_OWNED=false
+    else printf 'WARNING: could not unmount /usr/share/omarchy-iso.\n' >&2; fi
+  fi
+  if [[ ${OMARCHY_PATH_DIR_CREATED:-false} == true && ${OMARCHY_PATH_BIND_OWNED:-false} == false ]]; then
+    rmdir /usr/share/omarchy 2>/dev/null || true
+  fi
+  if [[ ${OMARCHY_ISO_PATH_DIR_CREATED:-false} == true && ${OMARCHY_ISO_PATH_BIND_OWNED:-false} == false ]]; then
+    rmdir /usr/share/omarchy-iso 2>/dev/null || true
   fi
   if [[ ${BTRFS_TOP_OWNED:-false} == true ]]; then
     if umount "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1; then BTRFS_TOP_OWNED=false
@@ -1198,6 +1218,33 @@ PY
 
 
 run_official_install() {
+  # The official 4.6.0 orchestrator uses fixed /usr/share paths. The runtime
+  # is mounted read-only under $LIVE_ROOT, so expose those exact directories
+  # to host Python without copying or modifying the SquashFS.
+  mount_omarchy_runtime_path() {
+    local source=$1 target=$2 label=$3
+    [[ -d $source ]] || die "Required Omarchy runtime directory is missing: $source"
+    if [[ -e $target ]]; then
+      [[ -d $target ]] || die "Cannot expose $label: $target exists and is not a directory."
+      [[ -z $(find "$target" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null) ]] ||
+        die "Cannot expose $label safely: $target is not empty."
+    else
+      mkdir -p "$target" || die "Could not create runtime mountpoint: $target"
+      case "$target" in
+        /usr/share/omarchy-iso) OMARCHY_ISO_PATH_DIR_CREATED=true ;;
+        /usr/share/omarchy) OMARCHY_PATH_DIR_CREATED=true ;;
+      esac
+    fi
+    mount --bind "$source" "$target" || die "Could not expose Omarchy runtime directory $source at $target."
+    case "$target" in
+      /usr/share/omarchy-iso) OMARCHY_ISO_PATH_BIND_OWNED=true ;;
+      /usr/share/omarchy) OMARCHY_PATH_BIND_OWNED=true ;;
+    esac
+  }
+
+  mount_omarchy_runtime_path "$LIVE_ROOT/usr/share/omarchy-iso" /usr/share/omarchy-iso "ISO orchestrator"
+  mount_omarchy_runtime_path "$LIVE_ROOT/usr/share/omarchy" /usr/share/omarchy "Omarchy runtime"
+
   export OMARCHY_PATH="/usr/share/omarchy"
   export OMARCHY_INSTALL="/usr/share/omarchy/install"
   if [[ -r $LIVE_ROOT/root/omarchy_mirror ]]; then export OMARCHY_MIRROR="$(cat "$LIVE_ROOT/root/omarchy_mirror")"; fi
