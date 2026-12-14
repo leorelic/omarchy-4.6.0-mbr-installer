@@ -545,7 +545,7 @@ write_official_install_config() {
   local runtime_package="omarchy" settings_package="omarchy-settings"
   if [[ -r /usr/share/omarchy-iso/package-targets ]]; then
     # shellcheck disable=SC1091
-    source /usr/share/omarchy-iso/package-targets
+    source /usr/share/omarchy-iso/package-targets || die "Could not load Omarchy's package-target definitions."
     runtime_package=${OMARCHY_RUNTIME_PACKAGE:-$runtime_package}
     settings_package=${OMARCHY_SETTINGS_PACKAGE:-$settings_package}
   fi
@@ -1093,7 +1093,7 @@ if [[ $BOOT_MODE != "Legacy BIOS" ]]; then
 fi
 set_stage 2 " OK " "Legacy BIOS detected."
 set_stage 3 " OK " "Block devices listed. No disk has been modified."
-set_stage 4 "WAIT" "Protected MBR installation engine is not yet connected."
+set_stage 4 "WAIT" "Select a target partition and bootloader to run preflight checks."
 STATUS_MESSAGE="Ready. No partitions mounted, formatted, or changed."
 MENU_ACTIVE=true
 render
