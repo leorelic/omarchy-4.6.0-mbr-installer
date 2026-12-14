@@ -712,8 +712,16 @@ format_and_mount_target() {
     mkfs.ext4 -F -L OMARCHY_BOOT "$BOOT_PARTITION" >>"$INSTALL_LOG" 2>&1 ||
       die "Could not format the new ext4 /boot partition."
   fi
-  if ! printf '%s' "$PASSWORD" | arch-chroot "$LIVE_ROOT" /usr/local/bin/omarchy-luks-calibrate format "$TARGET_PARTITION" >>"$INSTALL_LOG" 2>&1; then
-    die "Omarchy's LUKS2 formatting helper failed. Reboot before retrying."
+  # Mirror the helper's real diagnostic to the USB log as well. Previously
+  # its output went only to /var/log/omarchy-install.log, hiding the cause.
+  local luks_log="$INSTALL_WORK_DIR/luks-format.log" luks_rc=0
+  if printf '%s' "$PASSWORD" | arch-chroot "$LIVE_ROOT" /usr/local/bin/omarchy-luks-calibrate format "$TARGET_PARTITION" >"$luks_log" 2>&1; then
+    tee -a "$INSTALL_LOG" "$INSTALLER_LOG" <"$luks_log" >/dev/null
+  else
+    luks_rc=$?
+    tee -a "$INSTALL_LOG" "$INSTALLER_LOG" <"$luks_log" >/dev/null
+    printf 'LUKS helper exit status: %s; target: %s\n' "$luks_rc" "$TARGET_PARTITION" | tee -a "$INSTALL_LOG" "$INSTALLER_LOG"
+    die "Omarchy's LUKS2 formatting helper failed. Exact helper output is recorded above; do not retry until the target partition is inspected."
   fi
   if ! printf '%s' "$PASSWORD" | cryptsetup open --key-file=- --persistent --allow-discards --perf-no_read_workqueue "$TARGET_PARTITION" omarchy_root >>"$INSTALL_LOG" 2>&1; then
     die "Could not open the new LUKS2 container with the installation password."
@@ -1199,7 +1207,11 @@ perform_installation() {
   prepare_partition_plan
   PASSWORD_HASH=$(printf '%s' "$PASSWORD" | openssl passwd -6 -stdin)
   [[ -n $PASSWORD_HASH ]] || die "Could not create the SHA-512 password hash."
-  verify_install_media
+  if [[ ${VERIFY_MEDIA:-true} == true ]]; then
+    verify_install_media
+  else
+    printf 'User skipped root-image and offline package-mirror verification. These checks were NOT passed.\n' | tee -a "$INSTALL_LOG" "$INSTALLER_LOG"
+  fi
   create_partition_layout
   format_and_mount_target
   set_install_progress 32 "Writing the Omarchy installation configuration..."
@@ -1540,6 +1552,13 @@ if $TTY_OK; then
           printf '\nConfirm installation? [y/N]: '
           IFS= read -r confirm </dev/tty
           if [[ ${confirm,,} == y || ${confirm,,} == yes ]]; then
+            VERIFY_MEDIA=true
+            printf '\nVerify the Omarchy root image and offline package mirrors? [Y/n]: '
+            IFS= read -r verify_choice </dev/tty
+            case "${verify_choice,,}" in
+              n|no) VERIFY_MEDIA=false ;;
+              *) VERIFY_MEDIA=true ;;
+            esac
             if perform_installation; then
               INSTALL_SUCCESS=true
               # The official Omarchy dashboard owns the final reboot prompt.
@@ -2134,8 +2153,16 @@ format_and_mount_target() {
     mkfs.ext4 -F -L OMARCHY_BOOT "$BOOT_PARTITION" >>"$INSTALL_LOG" 2>&1 ||
       die "Could not format the new ext4 /boot partition."
   fi
-  if ! printf '%s' "$PASSWORD" | arch-chroot "$LIVE_ROOT" /usr/local/bin/omarchy-luks-calibrate format "$TARGET_PARTITION" >>"$INSTALL_LOG" 2>&1; then
-    die "Omarchy's LUKS2 formatting helper failed. Reboot before retrying."
+  # Mirror the helper's real diagnostic to the USB log as well. Previously
+  # its output went only to /var/log/omarchy-install.log, hiding the cause.
+  local luks_log="$INSTALL_WORK_DIR/luks-format.log" luks_rc=0
+  if printf '%s' "$PASSWORD" | arch-chroot "$LIVE_ROOT" /usr/local/bin/omarchy-luks-calibrate format "$TARGET_PARTITION" >"$luks_log" 2>&1; then
+    tee -a "$INSTALL_LOG" "$INSTALLER_LOG" <"$luks_log" >/dev/null
+  else
+    luks_rc=$?
+    tee -a "$INSTALL_LOG" "$INSTALLER_LOG" <"$luks_log" >/dev/null
+    printf 'LUKS helper exit status: %s; target: %s\n' "$luks_rc" "$TARGET_PARTITION" | tee -a "$INSTALL_LOG" "$INSTALLER_LOG"
+    die "Omarchy's LUKS2 formatting helper failed. Exact helper output is recorded above; do not retry until the target partition is inspected."
   fi
   if ! printf '%s' "$PASSWORD" | cryptsetup open --key-file=- --persistent --allow-discards --perf-no_read_workqueue "$TARGET_PARTITION" omarchy_root >>"$INSTALL_LOG" 2>&1; then
     die "Could not open the new LUKS2 container with the installation password."
@@ -2621,7 +2648,11 @@ perform_installation() {
   prepare_partition_plan
   PASSWORD_HASH=$(printf '%s' "$PASSWORD" | openssl passwd -6 -stdin)
   [[ -n $PASSWORD_HASH ]] || die "Could not create the SHA-512 password hash."
-  verify_install_media
+  if [[ ${VERIFY_MEDIA:-true} == true ]]; then
+    verify_install_media
+  else
+    printf 'User skipped root-image and offline package-mirror verification. These checks were NOT passed.\n' | tee -a "$INSTALL_LOG" "$INSTALLER_LOG"
+  fi
   create_partition_layout
   format_and_mount_target
   set_install_progress 32 "Writing the Omarchy installation configuration..."
@@ -2962,6 +2993,13 @@ if $TTY_OK; then
           printf '\nConfirm installation? [y/N]: '
           IFS= read -r confirm </dev/tty
           if [[ ${confirm,,} == y || ${confirm,,} == yes ]]; then
+            VERIFY_MEDIA=true
+            printf '\nVerify the Omarchy root image and offline package mirrors? [Y/n]: '
+            IFS= read -r verify_choice </dev/tty
+            case "${verify_choice,,}" in
+              n|no) VERIFY_MEDIA=false ;;
+              *) VERIFY_MEDIA=true ;;
+            esac
             if perform_installation; then
               INSTALL_SUCCESS=true
               # The official Omarchy dashboard owns the final reboot prompt.
