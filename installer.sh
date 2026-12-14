@@ -163,7 +163,7 @@ if $TTY_OK; then
         STATUS_MESSAGE="Proceed selected. Installation setup is not connected yet."
         set_stage 4 "WAIT" "Next checkpoint: choose the existing Linux partition."
         render
-        printf '\\n\\033[?25h'
+        printf '\n\033[?25h'
         read -r -p "Press Enter to exit safely... " _ </dev/tty
         exit 2
         ;;
@@ -180,7 +180,7 @@ if $TTY_OK; then
     esac
   done
 else
-  printf '%s\\n' "Interactive menu requires a terminal; no disks were changed."
+  printf '%s\n' "Interactive menu requires a terminal; no disks were changed."
   exit 2
 fi
 
