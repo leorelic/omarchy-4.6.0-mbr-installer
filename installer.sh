@@ -162,6 +162,18 @@ render() {
     frame_line "$RED" "No disks have been changed."
     frame_line "$WHITE" "${STATUS_MESSAGE:-Review all details carefully.}"
     frame_line "$GREEN" "[Y] CONFIRM     [N] CANCEL"
+  elif [[ ${PAGE:-welcome} == progress ]]; then
+    frame_line "$GREEN" "INSTALLING OMARCHY 4.6.0"
+    frame_line "$WHITE" "${STATUS_MESSAGE:-Preparing installation...}"
+    frame_rule
+    frame_line "$GREEN" "[                              ] 0%"
+    frame_line "$WHITE" "Progress will be tied to completed installation stages."
+  elif [[ ${PAGE:-welcome} == reboot ]]; then
+    frame_line "$GREEN" "INSTALLATION COMPLETE"
+    frame_line "$WHITE" "Omarchy 4.6.0 installation has finished."
+    frame_rule
+    frame_line "$GREEN" "Remove the installer USB and reboot the computer."
+    frame_line "$WHITE" "Press Enter when you are ready to reboot."
   else
     frame_line "$GREEN" "SYSTEM OVERVIEW"
     frame_line "$WHITE" "ISO       $ISO"
@@ -291,7 +303,7 @@ if $TTY_OK; then
           printf '\nConfirm installation? [y/N]: '
           IFS= read -r confirm </dev/tty
           unset PASSWORD
-          if [[ \${confirm,,} == y || \${confirm,,} == yes ]]; then
+          if [[ ${confirm,,} == y || ${confirm,,} == yes ]]; then
             STATUS_MESSAGE="Confirmed, but the installation engine is not connected yet. No disks were changed."
             render
             printf '\n\033[?25h'
