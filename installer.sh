@@ -12,6 +12,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ISO="$SCRIPT_DIR/omarchy-4.6.0-x86.iso"
 INSTALLER_LOG="$SCRIPT_DIR/installer.log"
 APP_NAME="OMARCHY 4.6.0  /  MBR INSTALLER"
+INSTALL_WORK_DIR="/run/omarchy-mbr-installer"
 
 # Keep a complete transcript beside installer.sh and the ISO, while still
 # sending the interface to the original terminal output.
@@ -46,7 +47,7 @@ cleanup() {
   done
   if $TTY_OK; then stty echo </dev/tty 2>/dev/null || true; fi
   if [[ -n ${LIVE_ROOT:-} && -d $LIVE_ROOT ]]; then
-    for mp in "$LIVE_ROOT/run/omarchy-install" "$LIVE_ROOT/var/log/omarchy-install.log" "$LIVE_ROOT/run/omarchy-mbr-installer/run_official_installer.py" "$LIVE_ROOT/run/omarchy-mbr-installer/user_credentials.json" "$LIVE_ROOT/run/omarchy-mbr-installer/user_configuration.json" "$LIVE_ROOT/run/omarchy-mbr-installer/iso" "$LIVE_ROOT/mnt"; do
+    for mp in "$LIVE_ROOT/var/log" "$LIVE_ROOT/mnt"; do
       if findmnt -rn -M "$mp" >/dev/null 2>&1; then umount "$mp" >/dev/null 2>&1 || true; fi
     done
   fi
@@ -62,12 +63,12 @@ cleanup() {
         cryptsetup close omarchy_root >/dev/null 2>&1 || true
       fi
     fi
-    if ! findmnt -rn -M "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1; then
-      rm -rf "$INSTALL_WORK_DIR"
-    fi
   fi
   if [[ -n ${LIVE_ROOT:-} ]] && findmnt -rn -M "$LIVE_ROOT" >/dev/null 2>&1; then umount "$LIVE_ROOT" >/dev/null 2>&1 || true; fi
   if [[ -n ${ISO_MOUNT:-} ]] && findmnt -rn -M "$ISO_MOUNT" >/dev/null 2>&1; then umount "$ISO_MOUNT" >/dev/null 2>&1 || true; fi
+  if [[ -n ${INSTALL_WORK_DIR:-} && ! findmnt -rn -M "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1 ]]; then
+    rm -rf "$INSTALL_WORK_DIR"
+  fi
   if $ALT_SCREEN; then
     printf '\033[0m\033[?25h\033[?1049l'
   fi
@@ -142,10 +143,8 @@ mount -o loop,ro "$ISO" "$ISO_MOUNT" || die "Could not mount the Omarchy 4.6.0 I
 AIROOTFS="$ISO_MOUNT/arch/x86_64/airootfs.sfs"
 [[ -s $AIROOTFS ]] || die "Omarchy live filesystem not found at arch/x86_64/airootfs.sfs."
 mount -t squashfs -o loop,ro "$AIROOTFS" "$LIVE_ROOT" || die "Could not mount Omarchy's live SquashFS."
-mkdir -p "$LIVE_ROOT/run/omarchy-mbr-installer" "$LIVE_ROOT/run/omarchy-install" "$LIVE_ROOT/mnt" "$LIVE_ROOT/var/log" ||
+mkdir -p "$LIVE_ROOT/mnt" "$LIVE_ROOT/var/log" ||
   die "Could not prepare bind-mount locations for the Omarchy runtime."
-mount --bind "$ISO_MOUNT" "$LIVE_ROOT/run/omarchy-mbr-installer/iso" ||
-  die "Could not expose the mounted ISO inside Omarchy's live runtime."
 
 # Load the exact keyboard labels, console maps and input-method metadata from the mounted 4.6.0 runtime.
 OMARCHY_PATH="$LIVE_ROOT/usr/share/omarchy"
@@ -1003,18 +1002,10 @@ run_official_install() {
   touch "$INSTALL_LOG" || die "Could not create the Omarchy installation log."
   mkdir -p /run/omarchy-install "$LIVE_ROOT/run/omarchy-mbr-installer" "$LIVE_ROOT/run/omarchy-install" ||
     die "Could not create the Omarchy runtime state directories."
-  # Expose only the required host paths to the mounted live system.
+  # arch-chroot exposes host /run, /dev, /proc and /sys. Bind the prepared target
+  # and persistent log; the runner/config/ISO remain available through shared /run.
   mount --bind "$TARGET_MOUNT" "$LIVE_ROOT/mnt" || die "Could not expose the prepared target to Omarchy's runtime."
-  mount --bind "$INSTALL_RUNNER" "$LIVE_ROOT/run/omarchy-mbr-installer/run_official_installer.py" ||
-    die "Could not expose the installer runner to Omarchy's runtime."
-  mount --bind "$INSTALL_CONFIG" "$LIVE_ROOT/run/omarchy-mbr-installer/user_configuration.json" ||
-    die "Could not expose the installation configuration to Omarchy's runtime."
-  mount --bind "$INSTALL_CREDS" "$LIVE_ROOT/run/omarchy-mbr-installer/user_credentials.json" ||
-    die "Could not expose the installation credentials to Omarchy's runtime."
-  mount --bind "$INSTALL_LOG" "$LIVE_ROOT/var/log/omarchy-install.log" ||
-    die "Could not expose the installation log to Omarchy's runtime."
-  mount --bind /run/omarchy-install "$LIVE_ROOT/run/omarchy-install" ||
-    die "Could not expose Omarchy's runtime state directory."
+  mount --bind /var/log "$LIVE_ROOT/var/log" || die "Could not expose the installer log directory to Omarchy's runtime."
   arch-chroot "$LIVE_ROOT" /usr/local/bin/omarchy-install-dashboard \
     "$INSTALL_LOG" "$INSTALL_STATE" -- /usr/bin/python3 /run/omarchy-mbr-installer/run_official_installer.py
 }
