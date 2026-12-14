@@ -183,6 +183,7 @@ read_secret_stars() {
 # Omarchy 4.6.0 hostname convention: username + normalized DMI maker/model.
 generate_omarchy_hostname() {
   local user=${1:0:30} vendor="" model="" maker="" first=""
+  local IFS=' '
   if declare -F omarchy_generate_hostname >/dev/null 2>&1; then
     username=$user
     omarchy_generate_hostname
@@ -332,6 +333,13 @@ prepare_partition_plan() {
   [[ $rm != "1" && $tran != "usb" ]] || die "The selected target is on a removable/USB disk. Choose the internal installation disk instead."
   [[ $TARGET_DISK != "$SCRIPT_SOURCE_DISK" ]] || die "The selected target contains installer.sh. The installer USB is protected."
   [[ $TARGET_DISK != "$LIVE_SOURCE_DISK" ]] || die "The selected target is the currently booted Omarchy installation medium."
+  mkdir -p "$TARGET_MOUNT"
+  if findmnt -rn -M "$TARGET_MOUNT" >/dev/null 2>&1; then
+    die "$TARGET_MOUNT is already a mountpoint. Unmount it before installing."
+  fi
+  [[ -z $(find "$TARGET_MOUNT" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null) ]] ||
+    die "$TARGET_MOUNT is not empty. Clear it before installing."
+  [[ ! -e $ROOT_MAPPER ]] || die "$ROOT_MAPPER already exists. Close or inspect that mapping before installing."
   if [[ $BOOTLOADER == "Limine" ]] && lsblk -nrpo FSTYPE "$TARGET_DISK" 2>/dev/null | grep -Eiq '^ntfs(3)?
 
   if findmnt -rn -S "$TARGET_PARTITION" >/dev/null 2>&1; then
@@ -669,7 +677,7 @@ if bootloader == "GRUB":
         real_run = subprocess.run
 
         def run_without_limine_mbr(args, *run_args, **run_kwargs):
-            command = args[0] if args else run_kwargs.get("args")
+            command = args if isinstance(args, (list, tuple)) else run_kwargs.get("args")
             if (
                 isinstance(command, (list, tuple))
                 and len(command) >= 3
@@ -679,7 +687,7 @@ if bootloader == "GRUB":
             ):
                 print("Skipping Limine MBR installation; GRUB was selected.")
                 return subprocess.CompletedProcess(command, 0)
-            return real_run(*args, *run_args, **run_kwargs)
+            return real_run(args, *run_args, **run_kwargs)
 
         subprocess.run = run_without_limine_mbr
         try:
