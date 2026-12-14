@@ -41,7 +41,7 @@ TERM_ROWS=24
 if $TTY_OK; then
   # stty prints "rows columns"; IFS is intentionally restricted globally,
   # so set it locally here to ensure both values are read correctly.
-  IFS=' ' read -r TERM_ROWS TERM_COLS < <(stty size </dev/tty 2>/dev/null || printf '24 80\\n')
+  IFS=' ' read -r TERM_ROWS TERM_COLS < <(stty size </dev/tty 2>/dev/null || printf '24 80\n')
 fi
 [[ "$TERM_COLS" =~ ^[0-9]+$ ]] || TERM_COLS=80
 [[ "$TERM_ROWS" =~ ^[0-9]+$ ]] || TERM_ROWS=24
@@ -104,17 +104,18 @@ render() {
   frame_line "$WHITE" "Target    Not selected"
   frame_rule
   frame_line "$GREEN" "INSTALLATION STAGES"
-  for i in "\${!STAGES[@]}"; do
-    frame_line "$WHITE" "[\${STAGE_STATE[i]}] \${STAGES[i]}"
-    frame_line "$WHITE" "       \${STAGE_NOTE[i]}"
+  for i in "${!STAGES[@]}"; do
+    frame_line "$WHITE" "[${STAGE_STATE[i]}] ${STAGES[i]}"
+    frame_line "$WHITE" "       ${STAGE_NOTE[i]}"
   done
   frame_rule
   frame_line "$GREEN" "DETECTED STORAGE"
   while IFS= read -r line; do frame_line "$WHITE" "$line"; done <<<"$DISK_ROWS"
   frame_rule
   frame_line "$GREEN" "STATUS"
-  frame_line "$WHITE" "\${STATUS_MESSAGE:-Preparing...}"
+  frame_line "$WHITE" "${STATUS_MESSAGE:-Preparing...}"
   printf '%s%s└%s┘%s\n' "$pad" "$RED" "$(repeat_char '─' "$((BOX_W - 2))")" "$RESET"
+  printf '\\033[J'
 }
 
 set_stage() {
