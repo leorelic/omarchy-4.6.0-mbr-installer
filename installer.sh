@@ -337,7 +337,9 @@ INSTALL_CREDS="$INSTALL_WORK_DIR/user_credentials.json"
 INSTALL_RUNNER="$INSTALL_WORK_DIR/run_official_installer.py"
 INSTALL_LOG="/var/log/omarchy-install.log"
 INSTALL_STATE="/run/omarchy-install/state.json"
-TARGET_MOUNT="/mnt"
+# Keep the host live-session /mnt (including USB2) completely untouched.
+# The prepared target is bind-mounted as /mnt only inside the Omarchy chroot.
+TARGET_MOUNT="$INSTALL_WORK_DIR/target"
 ROOT_MAPPER="/dev/mapper/omarchy_root"
 BOOT_SIZE_BYTES=$((2 * 1024 * 1024 * 1024))
 BOOT_SIZE_LABEL="2 GiB"
