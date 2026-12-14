@@ -666,16 +666,33 @@ create_partition_layout() {
   }
   actual_root=$(grep -F "$TARGET_PARTITION :" <<<"$actual_table" || true)
   actual_boot=$(grep -F "$BOOT_PARTITION :" <<<"$actual_table" || true)
-  actual_root_start=$(sed -nE 's/.*start=([0-9]+).*/\1/p' <<<"$actual_root")
-  actual_root_size=$(sed -nE 's/.*size=([0-9]+).*/\1/p' <<<"$actual_root")
-  actual_boot_start=$(sed -nE 's/.*start=([0-9]+).*/\1/p' <<<"$actual_boot")
-  actual_boot_size=$(sed -nE 's/.*size=([0-9]+).*/\1/p' <<<"$actual_boot")
+  # sfdisk --dump aligns numeric values with whitespace after "=".
+  # Accept that documented output formatting instead of treating valid
+  # boundaries as missing values.
+  actual_root_start=$(sed -nE 's/.*start=[[:space:]]*([0-9]+).*/\1/p' <<<"$actual_root")
+  actual_root_size=$(sed -nE 's/.*size=[[:space:]]*([0-9]+).*/\1/p' <<<"$actual_root")
+  actual_boot_start=$(sed -nE 's/.*start=[[:space:]]*([0-9]+).*/\1/p' <<<"$actual_boot")
+  actual_boot_size=$(sed -nE 's/.*size=[[:space:]]*([0-9]+).*/\1/p' <<<"$actual_boot")
+  {
+    printf '\\n===== MBR boundary verification =====\\n'
+    printf 'Disk: %s\\nSelected partition: %s\\nNew boot partition: %s\\n' "$TARGET_DISK" "$TARGET_PARTITION" "$BOOT_PARTITION"
+    printf 'Expected selected: start=%s size=%s\\n' "$TARGET_START" "$((ROOT_END - TARGET_START + 1))"
+    printf 'Actual selected:   start=%s size=%s\\n' "${actual_root_start:-UNPARSED}" "${actual_root_size:-UNPARSED}"
+    printf 'Expected boot:     start=%s size=%s\\n' "$BOOT_START" "$((BOOT_END - BOOT_START + 1))"
+    printf 'Actual boot:       start=%s size=%s\\n' "${actual_boot_start:-UNPARSED}" "${actual_boot_size:-UNPARSED}"
+    printf '%s\\n' '--- sfdisk read-back ---' "$actual_table" '--- end read-back ---'
+  } | tee -a "$INSTALL_LOG" "$INSTALLER_LOG"
   if [[ $actual_root_start != "$TARGET_START" ||
         $actual_root_size != "$((ROOT_END - TARGET_START + 1))" ||
         $actual_boot_start != "$BOOT_START" ||
         $actual_boot_size != "$((BOOT_END - BOOT_START + 1))" ]]; then
-    restore_partition_table_backup "$TARGET_DISK" "$backup" "$INSTALL_LOG" || true
-    die "The written MBR boundaries do not match the verified plan. The original partition-table backup is at $backup."
+    printf 'Partition-table restoration requested from: %s\\n' "$backup" | tee -a "$INSTALL_LOG" "$INSTALLER_LOG"
+    if restore_partition_table_backup "$TARGET_DISK" "$backup" "$INSTALL_LOG"; then
+      printf 'Original partition table restoration: SUCCESS\\n' | tee -a "$INSTALL_LOG" "$INSTALLER_LOG"
+    else
+      printf 'Original partition table restoration: FAILED -- preserve backup %s\\n' "$backup" | tee -a "$INSTALL_LOG" "$INSTALLER_LOG"
+    fi
+    die "The written MBR boundaries do not match the verified plan. Expected and actual values are recorded in $INSTALLER_LOG; backup: $backup."
   fi
   if [[ ! -b $TARGET_PARTITION || ! -b $BOOT_PARTITION ]]; then
     restore_partition_table_backup "$TARGET_DISK" "$backup" "$INSTALL_LOG" || true
