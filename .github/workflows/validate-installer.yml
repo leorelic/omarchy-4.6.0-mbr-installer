@@ -1,0 +1,26 @@
+name: Validate installer syntax
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Bash syntax
+        run: bash -n installer.sh
+      - name: Check embedded Python runner syntax
+        run: |
+          awk '
+            /cat >.*INSTALL_RUNNER.*<<.*PY/ { in_python=1; next }
+            in_python && /^PY$/ { exit }
+            in_python { print }
+          ' installer.sh > /tmp/omarchy-installer-runner.py
+          test -s /tmp/omarchy-installer-runner.py
+          python3 -m py_compile /tmp/omarchy-installer-runner.py
