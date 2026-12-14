@@ -54,7 +54,6 @@ ALT_SCREEN=false
 ISO_MOUNT_OWNED=false
 ISO_BIND_OWNED=false
 LIVE_ROOT_OWNED=false
-LIVE_BASH_BIND_OWNED=false
 LIVE_LOG_BIND_OWNED=false
 LIVE_TARGET_BIND_OWNED=false
 BTRFS_TOP_OWNED=false
@@ -1282,10 +1281,18 @@ run_official_install() {
   # from inside the SquashFS or through a /run bind mount: those paths can
   # inherit noexec permissions. arch-chroot sets up /dev, /proc, /sys and /run;
   # Python is the actual Omarchy 4.6.0 installer runtime.
-  if arch-chroot "$LIVE_ROOT" /usr/bin/python3 -c 'import os, runpy, sys; os.chdir("/usr/share/omarchy-iso"); sys.path.insert(0, "/usr/share/omarchy-iso"); runpy.run_path("/run/omarchy-mbr-installer/run_official_installer.py", run_name="__main__")'; then
-    :
+  : > "$INSTALL_LOG" || die "Could not reset the Omarchy installation log."
+  # Keep the outer full-screen interface clean; the Python installer writes
+  # all output to its dedicated log. Copy the tail back to the USB log on exit.
+  if arch-chroot "$LIVE_ROOT" /usr/bin/python3 -c 'import os, runpy, sys; os.chdir("/usr/share/omarchy-iso"); sys.path.insert(0, "/usr/share/omarchy-iso"); runpy.run_path("/run/omarchy-mbr-installer/run_official_installer.py", run_name="__main__")' >>"$INSTALL_LOG" 2>&1; then
+    tail -n 30 "$INSTALL_LOG" >>"$INSTALLER_LOG" 2>/dev/null || true
   else
     local install_rc=$?
+    {
+      printf '\n===== Omarchy Python installer failed (exit %s); recent output =====\n' "$install_rc"
+      tail -n 40 "$INSTALL_LOG" 2>/dev/null || true
+      printf '===== End Omarchy installer output =====\n'
+    } >>"$INSTALLER_LOG"
     die "Omarchy 4.6.0 Python installer failed inside arch-chroot (exit code $install_rc)." "$install_rc"
   fi
 }
@@ -2824,10 +2831,18 @@ run_official_install() {
   # from inside the SquashFS or through a /run bind mount: those paths can
   # inherit noexec permissions. arch-chroot sets up /dev, /proc, /sys and /run;
   # Python is the actual Omarchy 4.6.0 installer runtime.
-  if arch-chroot "$LIVE_ROOT" /usr/bin/python3 -c 'import os, runpy, sys; os.chdir("/usr/share/omarchy-iso"); sys.path.insert(0, "/usr/share/omarchy-iso"); runpy.run_path("/run/omarchy-mbr-installer/run_official_installer.py", run_name="__main__")'; then
-    :
+  : > "$INSTALL_LOG" || die "Could not reset the Omarchy installation log."
+  # Keep the outer full-screen interface clean; the Python installer writes
+  # all output to its dedicated log. Copy the tail back to the USB log on exit.
+  if arch-chroot "$LIVE_ROOT" /usr/bin/python3 -c 'import os, runpy, sys; os.chdir("/usr/share/omarchy-iso"); sys.path.insert(0, "/usr/share/omarchy-iso"); runpy.run_path("/run/omarchy-mbr-installer/run_official_installer.py", run_name="__main__")' >>"$INSTALL_LOG" 2>&1; then
+    tail -n 30 "$INSTALL_LOG" >>"$INSTALLER_LOG" 2>/dev/null || true
   else
     local install_rc=$?
+    {
+      printf '\n===== Omarchy Python installer failed (exit %s); recent output =====\n' "$install_rc"
+      tail -n 40 "$INSTALL_LOG" 2>/dev/null || true
+      printf '===== End Omarchy installer output =====\n'
+    } >>"$INSTALLER_LOG"
     die "Omarchy 4.6.0 Python installer failed inside arch-chroot (exit code $install_rc)." "$install_rc"
   fi
 }
