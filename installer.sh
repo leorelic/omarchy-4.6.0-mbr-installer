@@ -31,7 +31,7 @@ die() {
   FAILURE_REASON="$message"
   FAILURE_EXIT_CODE=$rc
   FAILURE_STAGE="${STATUS_MESSAGE:-Preflight}"
-  FAILURE_LOG_TAIL="$(tail -n 3 "$INSTALLER_LOG" 2>/dev/null | tr -d '\r' || true)"
+  FAILURE_LOG_TAIL="$(sed -E 's/\x1B\[[0-9;?]*[ -/]*[@-~]//g' "$INSTALLER_LOG" 2>/dev/null | sed '/^[[:space:]]*$/d' | tail -n 3 || true)"
   if [[ ${TTY_OK:-false} == true ]] && declare -F render >/dev/null 2>&1; then
     PAGE=error
     STATUS_MESSAGE="Stopped: $message"
@@ -106,16 +106,6 @@ cleanup() {
   if [[ ${ISO_BIND_OWNED:-false} == true ]]; then
     if umount "$INSTALL_WORK_DIR/iso" >/dev/null 2>&1; then ISO_BIND_OWNED=false
     else printf 'WARNING: could not unmount ISO bind mount %s.\n' "$INSTALL_WORK_DIR/iso" >&2; fi
-  fi
-  if [[ ${LIVE_BASH_BIND_OWNED:-false} == true ]]; then
-    if umount "$INSTALL_WORK_DIR/host-bash" >/dev/null 2>&1; then
-      LIVE_BASH_BIND_OWNED=false
-      rm -f "$INSTALL_WORK_DIR/host-bash"
-    else
-      printf 'WARNING: could not unmount host Bash bind %s.\n' "$INSTALL_WORK_DIR/host-bash" >&2
-    fi
-  elif ! findmnt -rn -M "$INSTALL_WORK_DIR/host-bash" >/dev/null 2>&1; then
-    rm -f "$INSTALL_WORK_DIR/host-bash"
   fi
   if [[ ${LIVE_ROOT_OWNED:-false} == true ]]; then
     if umount "$LIVE_ROOT" >/dev/null 2>&1; then LIVE_ROOT_OWNED=false
@@ -449,29 +439,11 @@ check_official_runtime() {
     udevadm jq openssl arch-chroot pacman python3 losetup swapon; do
     command -v "$cmd" >/dev/null 2>&1 || die "Required installation command missing: $cmd"
   done
-  # Launch with Bash from the booted ArchISO environment, not a path inside
-  # the mounted read-only airootfs. arch-chroot exposes the host /run, so bind
-  # the live Bash there and invoke it through that shared path.
-  if [[ ${LIVE_BASH_BIND_OWNED:-false} != true ]]; then
-    HOST_BASH=$(command -v bash) || die "Bash is unavailable in the booted Arch live environment."
-    [[ -x $HOST_BASH ]] || die "The booted Arch live Bash executable is not accessible."
-    [[ ! -e $INSTALL_WORK_DIR/host-bash || -f $INSTALL_WORK_DIR/host-bash ]] ||
-      die "The host Bash mountpoint is not a regular file: $INSTALL_WORK_DIR/host-bash"
-    : > "$INSTALL_WORK_DIR/host-bash"
-    mount --bind "$HOST_BASH" "$INSTALL_WORK_DIR/host-bash" || die "Could not expose the live Bash executable through /run."
-    # /run may be mounted noexec on some ArchISO environments. A plain bind
-    # inherits that restriction, so explicitly enable execution on this bind.
-    mount -o remount,bind,exec "$INSTALL_WORK_DIR/host-bash" ||
-      die "Could not enable execution on the host Bash bind mount."
-    LIVE_BASH_BIND_OWNED=true
-  fi
-  LIVE_BASH="/run/omarchy-mbr-installer/host-bash"
-  printf 'Live runtime shell: host ArchISO Bash (%s)\n' "$LIVE_BASH"
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-iso-install ]] || die "Omarchy 4.6.0 installer runtime is missing from the mounted SquashFS."
-  [[ -x $LIVE_ROOT/usr/local/bin/omarchy-install-dashboard ]] || die "Omarchy installation dashboard is missing from the mounted runtime."
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-luks-calibrate ]] || die "Omarchy's LUKS calibration helper is missing."
   [[ -r $LIVE_ROOT/usr/share/omarchy-iso/setup-form.sh ]] || die "Omarchy 4.6.0 setup form is missing from the ISO runtime."
   [[ -r $LIVE_ROOT/usr/share/omarchy-iso/orchestrator/phases_impl.py ]] || die "Omarchy 4.6.0 installation engine is missing."
+  [[ -x $LIVE_ROOT/usr/bin/python3 ]] || die "Python 3 is missing or not executable in the mounted Omarchy 4.6.0 runtime."
   [[ -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs && -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs.sha256 ]] ||
     die "Omarchy's root image or its checksum is missing from the mounted ISO."
 
@@ -1274,7 +1246,6 @@ PY
 }
 
 run_official_install() {
-  prepare_progress_dashboard
   export OMARCHY_PATH="/usr/share/omarchy"
   export OMARCHY_INSTALL="/usr/share/omarchy/install"
   if [[ -r $LIVE_ROOT/root/omarchy_mirror ]]; then export OMARCHY_MIRROR="$(cat "$LIVE_ROOT/root/omarchy_mirror")"; fi
@@ -1307,14 +1278,15 @@ run_official_install() {
   LIVE_TARGET_BIND_OWNED=true
   mount --bind /var/log "$LIVE_ROOT/var/log" || die "Could not expose the installer log directory to Omarchy's runtime."
   LIVE_LOG_BIND_OWNED=true
-  [[ -n ${LIVE_BASH:-} && -x "$INSTALL_WORK_DIR/host-bash" ]] ||
-    die "The bound ArchISO Bash executable is no longer available."
-  if arch-chroot "$LIVE_ROOT" "$LIVE_BASH" /run/omarchy-mbr-installer/omarchy-install-dashboard \
-    "$INSTALL_LOG" "$INSTALL_STATE" -- /usr/bin/python3 /run/omarchy-mbr-installer/run_official_installer.py; then
+  # Run the official Python runner directly. Do not execute any Bash binary
+  # from inside the SquashFS or through a /run bind mount: those paths can
+  # inherit noexec permissions. arch-chroot sets up /dev, /proc, /sys and /run;
+  # Python is the actual Omarchy 4.6.0 installer runtime.
+  if arch-chroot "$LIVE_ROOT" /usr/bin/python3 -c 'import os, runpy, sys; os.chdir("/usr/share/omarchy-iso"); sys.path.insert(0, "/usr/share/omarchy-iso"); runpy.run_path("/run/omarchy-mbr-installer/run_official_installer.py", run_name="__main__")'; then
     :
   else
     local install_rc=$?
-    die "Omarchy 4.6.0 dashboard/installer failed inside arch-chroot (exit code $install_rc)." "$install_rc"
+    die "Omarchy 4.6.0 Python installer failed inside arch-chroot (exit code $install_rc)." "$install_rc"
   fi
 }
 perform_installation() {
@@ -1477,7 +1449,13 @@ render() {
     frame_line "$WHITE" "Exit code: ${FAILURE_EXIT_CODE:-unknown}"
     frame_rule
     frame_line "$WHITE" "Last installer output:"
-    while IFS= read -r error_line; do frame_line "$WHITE" "$error_line" hard; done <<<"${FAILURE_LOG_TAIL:-No recent log output captured.}"
+    if [[ -n ${FAILURE_LOG_TAIL//[[:space:]]/} ]]; then
+      while IFS= read -r error_line; do
+        [[ -n $error_line ]] && frame_line "$WHITE" "$error_line"
+      done <<<"$FAILURE_LOG_TAIL"
+    else
+      frame_line "$WHITE" "No recent output captured; consult the full log."
+    fi
     frame_line "$WHITE" "Full log: $INSTALLER_LOG"
     frame_line "$WHITE" "Do not assume the target is bootable."
     frame_line "$WHITE" "Boot-code recovery depends on the selected bootloader; see the log."
@@ -1703,7 +1681,7 @@ if $TTY_OK; then
               FAILURE_REASON="Installation returned a non-zero status without a more specific stop message."
               FAILURE_EXIT_CODE=$install_rc
               FAILURE_STAGE="${STATUS_MESSAGE:-Installation}"
-              FAILURE_LOG_TAIL="$(tail -n 3 "$INSTALLER_LOG" 2>/dev/null | tr -d '\r' || true)"
+              FAILURE_LOG_TAIL="$(sed -E 's/\x1B\[[0-9;?]*[ -/]*[@-~]//g' "$INSTALLER_LOG" 2>/dev/null | sed '/^[[:space:]]*$/d' | tail -n 3 || true)"
               PAGE=error
               STATUS_MESSAGE="Installation failed (exit code $install_rc)."
               render
@@ -2020,29 +1998,11 @@ check_official_runtime() {
     udevadm jq openssl arch-chroot pacman python3 losetup swapon; do
     command -v "$cmd" >/dev/null 2>&1 || die "Required installation command missing: $cmd"
   done
-  # Launch with Bash from the booted ArchISO environment, not a path inside
-  # the mounted read-only airootfs. arch-chroot exposes the host /run, so bind
-  # the live Bash there and invoke it through that shared path.
-  if [[ ${LIVE_BASH_BIND_OWNED:-false} != true ]]; then
-    HOST_BASH=$(command -v bash) || die "Bash is unavailable in the booted Arch live environment."
-    [[ -x $HOST_BASH ]] || die "The booted Arch live Bash executable is not accessible."
-    [[ ! -e $INSTALL_WORK_DIR/host-bash || -f $INSTALL_WORK_DIR/host-bash ]] ||
-      die "The host Bash mountpoint is not a regular file: $INSTALL_WORK_DIR/host-bash"
-    : > "$INSTALL_WORK_DIR/host-bash"
-    mount --bind "$HOST_BASH" "$INSTALL_WORK_DIR/host-bash" || die "Could not expose the live Bash executable through /run."
-    # /run may be mounted noexec on some ArchISO environments. A plain bind
-    # inherits that restriction, so explicitly enable execution on this bind.
-    mount -o remount,bind,exec "$INSTALL_WORK_DIR/host-bash" ||
-      die "Could not enable execution on the host Bash bind mount."
-    LIVE_BASH_BIND_OWNED=true
-  fi
-  LIVE_BASH="/run/omarchy-mbr-installer/host-bash"
-  printf 'Live runtime shell: host ArchISO Bash (%s)\n' "$LIVE_BASH"
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-iso-install ]] || die "Omarchy 4.6.0 installer runtime is missing from the mounted SquashFS."
-  [[ -x $LIVE_ROOT/usr/local/bin/omarchy-install-dashboard ]] || die "Omarchy installation dashboard is missing from the mounted runtime."
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-luks-calibrate ]] || die "Omarchy's LUKS calibration helper is missing."
   [[ -r $LIVE_ROOT/usr/share/omarchy-iso/setup-form.sh ]] || die "Omarchy 4.6.0 setup form is missing from the ISO runtime."
   [[ -r $LIVE_ROOT/usr/share/omarchy-iso/orchestrator/phases_impl.py ]] || die "Omarchy 4.6.0 installation engine is missing."
+  [[ -x $LIVE_ROOT/usr/bin/python3 ]] || die "Python 3 is missing or not executable in the mounted Omarchy 4.6.0 runtime."
   [[ -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs && -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs.sha256 ]] ||
     die "Omarchy's root image or its checksum is missing from the mounted ISO."
 
@@ -2828,7 +2788,6 @@ PY
 }
 
 run_official_install() {
-  prepare_progress_dashboard
   export OMARCHY_PATH="/usr/share/omarchy"
   export OMARCHY_INSTALL="/usr/share/omarchy/install"
   if [[ -r $LIVE_ROOT/root/omarchy_mirror ]]; then export OMARCHY_MIRROR="$(cat "$LIVE_ROOT/root/omarchy_mirror")"; fi
@@ -2861,14 +2820,15 @@ run_official_install() {
   LIVE_TARGET_BIND_OWNED=true
   mount --bind /var/log "$LIVE_ROOT/var/log" || die "Could not expose the installer log directory to Omarchy's runtime."
   LIVE_LOG_BIND_OWNED=true
-  [[ -n ${LIVE_BASH:-} && -x "$INSTALL_WORK_DIR/host-bash" ]] ||
-    die "The bound ArchISO Bash executable is no longer available."
-  if arch-chroot "$LIVE_ROOT" "$LIVE_BASH" /run/omarchy-mbr-installer/omarchy-install-dashboard \
-    "$INSTALL_LOG" "$INSTALL_STATE" -- /usr/bin/python3 /run/omarchy-mbr-installer/run_official_installer.py; then
+  # Run the official Python runner directly. Do not execute any Bash binary
+  # from inside the SquashFS or through a /run bind mount: those paths can
+  # inherit noexec permissions. arch-chroot sets up /dev, /proc, /sys and /run;
+  # Python is the actual Omarchy 4.6.0 installer runtime.
+  if arch-chroot "$LIVE_ROOT" /usr/bin/python3 -c 'import os, runpy, sys; os.chdir("/usr/share/omarchy-iso"); sys.path.insert(0, "/usr/share/omarchy-iso"); runpy.run_path("/run/omarchy-mbr-installer/run_official_installer.py", run_name="__main__")'; then
     :
   else
     local install_rc=$?
-    die "Omarchy 4.6.0 dashboard/installer failed inside arch-chroot (exit code $install_rc)." "$install_rc"
+    die "Omarchy 4.6.0 Python installer failed inside arch-chroot (exit code $install_rc)." "$install_rc"
   fi
 }
 perform_installation() {
@@ -3031,7 +2991,13 @@ render() {
     frame_line "$WHITE" "Exit code: ${FAILURE_EXIT_CODE:-unknown}"
     frame_rule
     frame_line "$WHITE" "Last installer output:"
-    while IFS= read -r error_line; do frame_line "$WHITE" "$error_line" hard; done <<<"${FAILURE_LOG_TAIL:-No recent log output captured.}"
+    if [[ -n ${FAILURE_LOG_TAIL//[[:space:]]/} ]]; then
+      while IFS= read -r error_line; do
+        [[ -n $error_line ]] && frame_line "$WHITE" "$error_line"
+      done <<<"$FAILURE_LOG_TAIL"
+    else
+      frame_line "$WHITE" "No recent output captured; consult the full log."
+    fi
     frame_line "$WHITE" "Full log: $INSTALLER_LOG"
     frame_line "$WHITE" "Do not assume the target is bootable."
     frame_line "$WHITE" "Boot-code recovery depends on the selected bootloader; see the log."
@@ -3257,7 +3223,7 @@ if $TTY_OK; then
               FAILURE_REASON="Installation returned a non-zero status without a more specific stop message."
               FAILURE_EXIT_CODE=$install_rc
               FAILURE_STAGE="${STATUS_MESSAGE:-Installation}"
-              FAILURE_LOG_TAIL="$(tail -n 3 "$INSTALLER_LOG" 2>/dev/null | tr -d '\r' || true)"
+              FAILURE_LOG_TAIL="$(sed -E 's/\x1B\[[0-9;?]*[ -/]*[@-~]//g' "$INSTALLER_LOG" 2>/dev/null | sed '/^[[:space:]]*$/d' | tail -n 3 || true)"
               PAGE=error
               STATUS_MESSAGE="Installation failed (exit code $install_rc)."
               render
