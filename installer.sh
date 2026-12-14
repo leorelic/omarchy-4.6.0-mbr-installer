@@ -612,6 +612,16 @@ prepare_partition_plan() {
       die "Could not read the extended partition's sector boundaries."
     (( extended_start <= TARGET_START && extended_end >= TARGET_END )) ||
       die "The extended partition does not contain the entire selected logical partition. The installer will not resize the extended partition or touch another partition."
+    if [[ ${REUSE_BOOT_PARTITION:-false} == true ]]; then
+      (( existing_boot == TARGET_PART_NUM + 1 )) || die "The detected /boot is not the next logical partition after the selected root."
+      max_logical=$(awk -F: '$1 ~ /^[0-9]+$/ && $1 >= 5 {if ($1 > max) max=$1} END {print max+0}' <<<"$table")
+      (( max_logical == existing_boot && extended_start <= existing_boot_start && extended_end >= existing_boot_end )) ||
+        die "The detected logical /boot is not the final logical partition fully contained by the extended partition."
+    fi
+  else
+    if [[ ${REUSE_BOOT_PARTITION:-false} == true ]]; then
+      (( existing_boot >= 1 && existing_boot <= 4 )) || die "The detected /boot is not an MBR primary partition alongside the selected primary root."
+    fi
   fi
 
   if [[ ${REUSE_BOOT_PARTITION:-false} != true ]]; then
@@ -2147,6 +2157,16 @@ prepare_partition_plan() {
       die "Could not read the extended partition's sector boundaries."
     (( extended_start <= TARGET_START && extended_end >= TARGET_END )) ||
       die "The extended partition does not contain the entire selected logical partition. The installer will not resize the extended partition or touch another partition."
+    if [[ ${REUSE_BOOT_PARTITION:-false} == true ]]; then
+      (( existing_boot == TARGET_PART_NUM + 1 )) || die "The detected /boot is not the next logical partition after the selected root."
+      max_logical=$(awk -F: '$1 ~ /^[0-9]+$/ && $1 >= 5 {if ($1 > max) max=$1} END {print max+0}' <<<"$table")
+      (( max_logical == existing_boot && extended_start <= existing_boot_start && extended_end >= existing_boot_end )) ||
+        die "The detected logical /boot is not the final logical partition fully contained by the extended partition."
+    fi
+  else
+    if [[ ${REUSE_BOOT_PARTITION:-false} == true ]]; then
+      (( existing_boot >= 1 && existing_boot <= 4 )) || die "The detected /boot is not an MBR primary partition alongside the selected primary root."
+    fi
   fi
 
   if [[ ${REUSE_BOOT_PARTITION:-false} != true ]]; then
