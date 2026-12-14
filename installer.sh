@@ -1239,7 +1239,7 @@ run_official_install() {
       tail -n 40 "$INSTALL_LOG" 2>/dev/null || true
       printf '===== End Omarchy installer output =====\n'
     } >>"$INSTALLER_LOG"
-    die "Omarchy 4.6.0 Python installer failed inside arch-chroot (exit code $install_rc)." "$install_rc"
+    die "Omarchy 4.6.0 Python installer failed in Arch Live (exit code $install_rc)." "$install_rc"
   fi
 }
 perform_installation() {
