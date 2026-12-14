@@ -1,54 +1,135 @@
 #!/usr/bin/env bash
 #
-# Omarchy 4.6.0 — Legacy BIOS/MBR partition installer
+# Omarchy 4.6.0 — Legacy BIOS/MBR installer
 #
-# This script is intentionally non-destructive until the target layout has
-# been selected and confirmed. It never repartitions a disk, formats a
-# partition, mounts USB 2, or installs a bootloader on its own.
-#
-# The Omarchy 4.6.0 ISO's protected/free-space configurator is UEFI-only.
-# Its BIOS Limine path exists in the full-disk flow. A proper MBR
-# partition-target flow therefore requires a matching BIOS branch in the
-# ISO's pre-mounted orchestrator; merely changing the configurator's UEFI
-# check would incorrectly route into the EFI installer.
+# Full-screen status UI and safe preflight. The partition-target installation
+# engine is deliberately not enabled until the ISO's protected-install BIOS
+# path is implemented; the stock full-disk path can erase the entire drive.
 
 set -Eeuo pipefail
 IFS=$'\n\t'
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+SCRIPT_DIR="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")" && pwd -P)"
 ISO="$SCRIPT_DIR/omarchy-4.6.0-x86.iso"
+APP_NAME="OMARCHY 4.6.0  /  MBR INSTALLER"
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
-info() { printf '\n==> %s\n' "$*"; }
 
-[[ $EUID -eq 0 ]] || die "Run from the Arch ISO as root."
+[[ $EUID -eq 0 ]] || die "Run from the Arch live environment as root."
 [[ -f "$ISO" ]] || die "ISO not found beside installer.sh: $ISO"
-command -v lsblk >/dev/null || die "lsblk is required."
-command -v findmnt >/dev/null || die "findmnt is required."
-command -v sfdisk >/dev/null || die "sfdisk is required."
-command -v blkid >/dev/null || die "blkid is required."
+for cmd in lsblk findmnt sfdisk blkid; do
+  command -v "$cmd" >/dev/null 2>&1 || die "Required command missing: $cmd"
+done
 
-printf '%s\n' "Omarchy 4.6.0 — MBR partition installer"
-printf '%s\n' "ISO: $ISO"
-printf '%s\n' "Boot mode: $([[ -d /sys/firmware/efi ]] && echo UEFI || echo Legacy BIOS)"
-printf '\n'
-lsblk -e7 -o NAME,PATH,SIZE,TYPE,FSTYPE,PARTTYPE,PARTLABEL,MOUNTPOINTS
-printf '\n'
-
-if [[ -d /sys/firmware/efi ]]; then
-  die "This workflow is specifically for Legacy BIOS. Reboot the live USB in Legacy/CSM mode."
+TTY_OK=false
+[[ -t 1 && -t 0 ]] && TTY_OK=true
+ALT_SCREEN=false
+if $TTY_OK; then
+  printf '\033[?1049h\033[?25l'
+  ALT_SCREEN=true
 fi
 
-cat <<'NOTICE'
+cleanup() {
+  if $ALT_SCREEN; then
+    printf '\033[0m\033[?25h\033[?1049l'
+  fi
+}
+trap cleanup EXIT INT TERM
 
-Important:
-The official Omarchy 4.6.0 BIOS Limine installer installs Limine to the
-parent disk, but its protected partition-target installation path is
-UEFI-only. The MBR partition-target path has not yet been implemented in
-this script. It is unsafe to call the stock full-disk installer here:
-that path can erase the selected disk and Windows partitions.
+TERM_COLS=80
+TERM_ROWS=24
+if $TTY_OK; then
+  read -r TERM_ROWS TERM_COLS < <(stty size </dev/tty 2>/dev/null || echo "24 80")
+fi
+(( TERM_COLS < 70 )) && TERM_COLS=70
+(( TERM_ROWS < 20 )) && TERM_ROWS=20
+BOX_W=$((TERM_COLS - 4))
+(( BOX_W > 96 )) && BOX_W=96
+INNER_W=$((BOX_W - 4))
 
-No disk has been modified. No partitions have been mounted or formatted.
-NOTICE
+BOOT_MODE="Legacy BIOS"
+[[ -d /sys/firmware/efi ]] && BOOT_MODE="UEFI"
+DISK_ROWS="$(lsblk -e7 -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS 2>/dev/null | head -8 || true)"
+[[ -n $DISK_ROWS ]] || DISK_ROWS="(unable to read block devices)"
+
+STAGES=("Startup checks" "ISO presence" "Boot mode" "Block-device inventory" "Partition-target installer")
+STAGE_STATE=("WAIT" "WAIT" "WAIT" "WAIT" "WAIT")
+STAGE_NOTE=("Not started" "Not started" "Not started" "Not started" "Not started")
+
+repeat_char() {
+  local char=$1 count=$2
+  printf -v REPEAT '%*s' "$count" ''
+  REPEAT=\${REPEAT// /$char}
+  printf '%s' "$REPEAT"
+}
+
+fit_line() {
+  local value=$1
+  if (("\${#value}" > INNER_W)); then
+    value="\${value:0:$((INNER_W - 3))}..."
+  fi
+  printf '│ %-*s │\n' "$INNER_W" "$value"
+}
+
+render() {
+  $TTY_OK || return 0
+  local i left pad title line
+  printf '\033[H\033[2J'
+  left=$(((TERM_COLS - BOX_W) / 2))
+  pad=$(printf '%*s' "$left" '')
+  title="$APP_NAME"
+  printf '%s┌%s┐\n' "$pad" "$(repeat_char '─' "$BOX_W")"
+  printf '%s│ %-*s │\n' "$pad" "$INNER_W" "$title"
+  printf '%s├%s┤\n' "$pad" "$(repeat_char '─' "$BOX_W")"
+  printf '%s│ %-*s │\n' "$pad" "$INNER_W" "SYSTEM OVERVIEW"
+  fit_line "ISO       $ISO"
+  fit_line "Boot mode $BOOT_MODE"
+  fit_line "Target    Not selected"
+  printf '%s├%s┤\n' "$pad" "$(repeat_char '─' "$BOX_W")"
+  printf '%s│ %-*s │\n' "$pad" "$INNER_W" "INSTALLATION STAGES"
+  for i in "\${!STAGES[@]}"; do
+    printf '%s│ %-*s │\n' "$pad" "$INNER_W" "[\${STAGE_STATE[i]}] \${STAGES[i]}"
+    printf '%s│ %-*s │\n' "$pad" "$INNER_W" "       \${STAGE_NOTE[i]}"
+  done
+  printf '%s├%s┤\n' "$pad" "$(repeat_char '─' "$BOX_W")"
+  printf '%s│ %-*s │\n' "$pad" "$INNER_W" "DETECTED STORAGE"
+  while IFS= read -r line; do fit_line "$line"; done <<<"$DISK_ROWS"
+  printf '%s├%s┤\n' "$pad" "$(repeat_char '─' "$BOX_W")"
+  printf '%s│ %-*s │\n' "$pad" "$INNER_W" "STATUS"
+  fit_line "\${STATUS_MESSAGE:-Preparing...}"
+  printf '%s└%s┘\n' "$pad" "$(repeat_char '─' "$BOX_W")"
+}
+
+set_stage() {
+  local index=$1 state=$2 note=$3
+  STAGE_STATE[index]=$state
+  STAGE_NOTE[index]=$note
+  render
+}
+
+STATUS_MESSAGE="Starting safe preflight..."
+render
+set_stage 0 " OK " "Running as root; required utilities are available."
+set_stage 1 " OK " "Found ISO beside this script; automatic checksum scan disabled."
+
+if [[ $BOOT_MODE != "Legacy BIOS" ]]; then
+  set_stage 2 "FAIL" "Reboot the live USB in Legacy/CSM mode."
+  STATUS_MESSAGE="Preflight stopped: Legacy BIOS is required."
+  render
+  $TTY_OK && { printf '\nPress Enter to exit...'; read -r _ </dev/tty; }
+  exit 1
+fi
+set_stage 2 " OK " "Legacy BIOS detected."
+set_stage 3 " OK " "Block devices listed. No disk has been modified."
+set_stage 4 "WAIT" "Protected MBR installation engine is not yet connected."
+STATUS_MESSAGE="SAFE STOP — no partitions mounted, formatted, or changed."
+render
+
+if $TTY_OK; then
+  printf '\n\033[?25h'
+  read -r -p "Press Enter to exit..." _ </dev/tty
+else
+  printf '%s\n' "Safe preflight complete; protected MBR installation is not implemented."
+fi
 
 exit 2
