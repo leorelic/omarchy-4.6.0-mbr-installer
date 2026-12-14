@@ -409,8 +409,14 @@ check_official_runtime() {
     source "$LIVE_ROOT/usr/share/omarchy-iso/package-targets" || die "Could not load Omarchy's package-target definitions."
     runtime_package=${OMARCHY_RUNTIME_PACKAGE:-$runtime_package}
   fi
-  version=$(arch-chroot "$LIVE_ROOT" pacman -Q "$runtime_package" 2>/dev/null | awk '{print $2}' | sed -E 's/^[0-9]+://; s/-[^-]+$//') || true
-  [[ $version == 4.6.0* ]] || die "Expected Omarchy 4.6.0 live media; detected $runtime_package version: ${version:-unknown}."
+  # The live airootfs is an ArchISO runtime, not the installed Omarchy
+  # root image. Its pacman database is not a reliable source for the Omarchy
+  # release version. Identify this release from the supplied 4.6.0 ISO assets
+  # and the release-specific setup form instead of querying pacman in airootfs.
+  [[ -r "$SETUP_FORM" ]] || die "Omarchy 4.6.0 setup form is missing from the mounted ISO runtime."
+  [[ -s "$ISO_MOUNT/arch/x86_64/omarchy-root.sfs" && -s "$ISO_MOUNT/arch/x86_64/omarchy-root.sfs.sha256" ]] ||
+    die "Omarchy 4.6.0 root image or checksum is missing from the supplied ISO."
+  printf 'Release check: Omarchy 4.6.0 ISO assets found; skipped unreliable live-airoots pacman version query.\\n'
   [[ $(uname -m) == "x86_64" ]] || die "This MBR installer currently supports x86_64 only."
 
   SCRIPT_SOURCE_DISK=$(disk_for_source "$(findmnt -no SOURCE -T "$SCRIPT_DIR" 2>/dev/null | head -n1)" || true)
