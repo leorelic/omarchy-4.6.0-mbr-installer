@@ -422,6 +422,17 @@ check_official_runtime() {
     udevadm jq openssl arch-chroot pacman python3 losetup swapon; do
     command -v "$cmd" >/dev/null 2>&1 || die "Required installation command missing: $cmd"
   done
+  # Resolve Bash inside the mounted live root before any target-disk changes.
+  # Prefer Arch's canonical /usr/bin/bash path; fall back only if /bin/bash
+  # itself is executable. Do not assume /bin is a valid symlink in this root.
+  if [[ -x $LIVE_ROOT/usr/bin/bash ]]; then
+    LIVE_BASH="/usr/bin/bash"
+  elif [[ -x $LIVE_ROOT/bin/bash ]]; then
+    LIVE_BASH="/bin/bash"
+  else
+    die "Bash is missing or not executable in the mounted Omarchy live root (checked /usr/bin/bash and /bin/bash)."
+  fi
+  printf 'Live runtime shell: %s\n' "$LIVE_BASH"
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-iso-install ]] || die "Omarchy 4.6.0 installer runtime is missing from the mounted SquashFS."
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-install-dashboard ]] || die "Omarchy installation dashboard is missing from the mounted runtime."
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-luks-calibrate ]] || die "Omarchy's LUKS calibration helper is missing."
@@ -1202,7 +1213,9 @@ run_official_install() {
   LIVE_TARGET_BIND_OWNED=true
   mount --bind /var/log "$LIVE_ROOT/var/log" || die "Could not expose the installer log directory to Omarchy's runtime."
   LIVE_LOG_BIND_OWNED=true
-  arch-chroot "$LIVE_ROOT" /bin/bash /run/omarchy-mbr-installer/omarchy-install-dashboard \
+  [[ -n ${LIVE_BASH:-} && -x "$LIVE_ROOT$LIVE_BASH" ]] ||
+    die "The previously detected live Bash executable is no longer available."
+  arch-chroot "$LIVE_ROOT" "$LIVE_BASH" /run/omarchy-mbr-installer/omarchy-install-dashboard \
     "$INSTALL_LOG" "$INSTALL_STATE" -- /usr/bin/python3 /run/omarchy-mbr-installer/run_official_installer.py
 }
 perform_installation() {
@@ -1886,6 +1899,17 @@ check_official_runtime() {
     udevadm jq openssl arch-chroot pacman python3 losetup swapon; do
     command -v "$cmd" >/dev/null 2>&1 || die "Required installation command missing: $cmd"
   done
+  # Resolve Bash inside the mounted live root before any target-disk changes.
+  # Prefer Arch's canonical /usr/bin/bash path; fall back only if /bin/bash
+  # itself is executable. Do not assume /bin is a valid symlink in this root.
+  if [[ -x $LIVE_ROOT/usr/bin/bash ]]; then
+    LIVE_BASH="/usr/bin/bash"
+  elif [[ -x $LIVE_ROOT/bin/bash ]]; then
+    LIVE_BASH="/bin/bash"
+  else
+    die "Bash is missing or not executable in the mounted Omarchy live root (checked /usr/bin/bash and /bin/bash)."
+  fi
+  printf 'Live runtime shell: %s\n' "$LIVE_BASH"
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-iso-install ]] || die "Omarchy 4.6.0 installer runtime is missing from the mounted SquashFS."
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-install-dashboard ]] || die "Omarchy installation dashboard is missing from the mounted runtime."
   [[ -x $LIVE_ROOT/usr/local/bin/omarchy-luks-calibrate ]] || die "Omarchy's LUKS calibration helper is missing."
@@ -2649,7 +2673,9 @@ run_official_install() {
   LIVE_TARGET_BIND_OWNED=true
   mount --bind /var/log "$LIVE_ROOT/var/log" || die "Could not expose the installer log directory to Omarchy's runtime."
   LIVE_LOG_BIND_OWNED=true
-  arch-chroot "$LIVE_ROOT" /bin/bash /run/omarchy-mbr-installer/omarchy-install-dashboard \
+  [[ -n ${LIVE_BASH:-} && -x "$LIVE_ROOT$LIVE_BASH" ]] ||
+    die "The previously detected live Bash executable is no longer available."
+  arch-chroot "$LIVE_ROOT" "$LIVE_BASH" /run/omarchy-mbr-installer/omarchy-install-dashboard \
     "$INSTALL_LOG" "$INSTALL_STATE" -- /usr/bin/python3 /run/omarchy-mbr-installer/run_official_installer.py
 }
 perform_installation() {
