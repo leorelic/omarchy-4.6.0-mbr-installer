@@ -715,7 +715,13 @@ format_and_mount_target() {
   # Mirror the helper's real diagnostic to the USB log as well. Previously
   # its output went only to /var/log/omarchy-install.log, hiding the cause.
   local luks_log="$INSTALL_WORK_DIR/luks-format.log" luks_rc=0
-  if printf '%s' "$PASSWORD" | arch-chroot "$LIVE_ROOT" /usr/local/bin/omarchy-luks-calibrate format "$TARGET_PARTITION" >"$luks_log" 2>&1; then
+  # Run Omarchy 4.6.0's exact calibration module with the live host's
+  # Python instead of chroot-executing its thin /usr/local/bin wrapper.
+  # The wrapper can be present (-x) yet fail under chroot if its interpreter
+  # cannot be resolved there; the module itself is pure Python + host tools.
+  local luks_module="$LIVE_ROOT/usr/share/omarchy-iso/orchestrator/luks_calibration.py"
+  [[ -r "$luks_module" ]] || die "Omarchy's LUKS calibration module is missing: $luks_module"
+  if printf '%s' "$PASSWORD" | python3 "$luks_module" format "$TARGET_PARTITION" >"$luks_log" 2>&1; then
     tee -a "$INSTALL_LOG" "$INSTALLER_LOG" <"$luks_log" >/dev/null
   else
     luks_rc=$?
@@ -2156,7 +2162,13 @@ format_and_mount_target() {
   # Mirror the helper's real diagnostic to the USB log as well. Previously
   # its output went only to /var/log/omarchy-install.log, hiding the cause.
   local luks_log="$INSTALL_WORK_DIR/luks-format.log" luks_rc=0
-  if printf '%s' "$PASSWORD" | arch-chroot "$LIVE_ROOT" /usr/local/bin/omarchy-luks-calibrate format "$TARGET_PARTITION" >"$luks_log" 2>&1; then
+  # Run Omarchy 4.6.0's exact calibration module with the live host's
+  # Python instead of chroot-executing its thin /usr/local/bin wrapper.
+  # The wrapper can be present (-x) yet fail under chroot if its interpreter
+  # cannot be resolved there; the module itself is pure Python + host tools.
+  local luks_module="$LIVE_ROOT/usr/share/omarchy-iso/orchestrator/luks_calibration.py"
+  [[ -r "$luks_module" ]] || die "Omarchy's LUKS calibration module is missing: $luks_module"
+  if printf '%s' "$PASSWORD" | python3 "$luks_module" format "$TARGET_PARTITION" >"$luks_log" 2>&1; then
     tee -a "$INSTALL_LOG" "$INSTALLER_LOG" <"$luks_log" >/dev/null
   else
     luks_rc=$?
