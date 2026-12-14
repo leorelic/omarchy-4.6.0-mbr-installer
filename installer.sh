@@ -331,7 +331,7 @@ check_official_runtime() {
 prepare_partition_plan() {
   local pttype rm tran table target_line primary_count max_logical n
   local alignment_sectors boot_sectors root_sectors root_bytes overlap
-  local first_partition_start luks_type existing_boot extended_line logical_target extended_count
+  local first_partition_start luks_type existing_boot extended_line logical_target extended_part_num extended_start extended_end
 
   [[ $TARGET_DISK != "unknown" && -b $TARGET_DISK ]] || die "Could not identify the parent disk for $TARGET_PARTITION."
   [[ $(lsblk -dnro TYPE "$TARGET_PARTITION" 2>/dev/null) == "part" ]] || die "The selected target is not a normal disk partition."
@@ -409,23 +409,29 @@ prepare_partition_plan() {
   logical_target=0
   if (( TARGET_PART_NUM >= 5 )); then
     logical_target=1
-    extended_count=$(awk -F: '$1 ~ /^[0-9]+$/ && tolower($5) == "extended" {n++} END {print n+0}' <<<"$table")
-    (( extended_count == 1 )) ||
-      die "The MBR logical partition layout does not contain exactly one extended partition."
-    extended_line=$(awk -F: -v s="$TARGET_START" -v e="$TARGET_END" '
-      $1 ~ /^[0-9]+$/ && tolower($5) == "extended" {
-        a=$2; b=$3; sub(/s$/, "", a); sub(/s$/, "", b);
-        if (a <= s && b >= e) print a ":" b
-      }
-    ' <<<"$table")
+    # Parted -m omits the MBR primary/logical/extended type column.
+    # Read the DOS extended type from lsblk, then use its partition number
+    # to retrieve the exact sector boundaries from Parted.
+    extended_part_num=$(lsblk -nrpo PARTN,PARTTYPE "$TARGET_DISK" 2>/dev/null |
+      awk 'tolower($2) ~ /^0x0?5$/ || tolower($2) ~ /^0x0?f$/ || tolower($2) == "0x85" {print $1}')
+    [[ $extended_part_num =~ ^[0-9]+$ ]] ||
+      die "Could not identify exactly one MBR extended partition for the selected logical partition."
+    extended_line=$(awk -F: -v n="$extended_part_num" '$1 == n {print $2 ":" $3}' <<<"$table")
     [[ -n $extended_line ]] ||
-      die "The existing extended partition does not contain the selected logical partition and the proposed /boot space. The installer will not resize the extended partition or touch another partition."
+      die "The MBR extended partition is missing from Parted's partition table."
+    IFS=: read -r extended_start extended_end <<<"$extended_line"
+    extended_start=${extended_start%s}
+    extended_end=${extended_end%s}
+    [[ $extended_start =~ ^[0-9]+$ && $extended_end =~ ^[0-9]+$ ]] ||
+      die "Could not read the extended partition's sector boundaries."
+    (( extended_start <= TARGET_START && extended_end >= TARGET_END )) ||
+      die "The extended partition does not contain the entire selected logical partition. The installer will not resize the extended partition or touch another partition."
   fi
 
-  overlap=$(awk -F: -v n="$TARGET_PART_NUM" -v s="$BOOT_START" -v e="$BOOT_END" -v logical="$logical_target" '
+  overlap=$(awk -F: -v n="$TARGET_PART_NUM" -v s="$BOOT_START" -v e="$BOOT_END" -v logical="$logical_target" -v extended="$extended_part_num" '
     $1 ~ /^[0-9]+$/ && $1 != n {
       a=$2; b=$3; sub(/s$/, "", a); sub(/s$/, "", b);
-      if (!(logical && tolower($5) == "extended") && a <= e && b >= s) found=1
+      if (!(logical && $1 == extended) && a <= e && b >= s) found=1
     }
     END { print found+0 }
   ' <<<"$table")
