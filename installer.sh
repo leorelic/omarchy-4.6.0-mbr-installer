@@ -96,7 +96,7 @@ frame_rule() {
 render() {
   $TTY_OK || return 0
   local i left line
-  printf '\033[H'
+  printf '\033[H\033[2J'
   left=$(((TERM_COLS - BOX_W) / 2))
   (( left < 0 )) && left=0
   pad=$(printf '%*s' "$left" '')
@@ -104,25 +104,44 @@ render() {
   printf '%s%s┌%s┐%s\n' "$pad" "$RED" "$(repeat_char '─' "$((BOX_W - 2))")" "$RESET"
   frame_line "$GREEN" "$APP_NAME"
   frame_rule
-  frame_line "$GREEN" "SYSTEM OVERVIEW"
-  frame_line "$WHITE" "ISO       $ISO"
-  frame_line "$WHITE" "Boot mode $BOOT_MODE"
-  frame_line "$WHITE" "Target    Not selected"
-  frame_rule
-  frame_line "$GREEN" "INSTALLATION STAGES"
-  for i in "${!STAGES[@]}"; do
-    frame_line "$WHITE" "[${STAGE_STATE[i]}] ${STAGES[i]}"
-    frame_line "$WHITE" "       ${STAGE_NOTE[i]}"
-  done
-  frame_rule
-  frame_line "$GREEN" "DETECTED STORAGE"
-  while IFS= read -r line; do frame_line "$WHITE" "$line" hard; done <<<"$DISK_ROWS"
-  frame_rule
-  frame_line "$GREEN" "STATUS"
-  frame_line "$WHITE" "${STATUS_MESSAGE:-Preparing...}"
-  if [[ ${MENU_ACTIVE:-false} == true ]]; then
-    frame_line "$GREEN" " [ P ]  PROCEED          [ C ]  CANCEL"
-    frame_line "$WHITE" "Select with P or C."
+  if [[ ${PAGE:-welcome} == partition ]]; then
+    frame_line "$GREEN" "SELECT INSTALLATION PARTITION"
+    frame_line "$WHITE" "Choose the existing partition for Omarchy 4.6.0."
+    frame_line "$WHITE" "No partition will be formatted or modified here."
+    frame_rule
+    if (("${#PARTITIONS[@]}" == 0)); then
+      frame_line "$RED" "No partitions were detected."
+    else
+      for i in "${!PARTITIONS[@]}"; do
+        IFS='|' read -r part_name part_size part_fs <<<"${PARTITIONS[i]}"
+        frame_line "$WHITE" " [$((i + 1))]  $part_name  $part_size  ${part_fs:-unknown}"
+      done
+    fi
+    frame_rule
+    frame_line "$GREEN" "STATUS"
+    frame_line "$WHITE" "${STATUS_MESSAGE:-Select a partition number.}"
+    frame_line "$WHITE" "Enter the number at the prompt below the frame."
+  else
+    frame_line "$GREEN" "SYSTEM OVERVIEW"
+    frame_line "$WHITE" "ISO       $ISO"
+    frame_line "$WHITE" "Boot mode $BOOT_MODE"
+    frame_line "$WHITE" "Target    Not selected"
+    frame_rule
+    frame_line "$GREEN" "INSTALLATION STAGES"
+    for i in "${!STAGES[@]}"; do
+      frame_line "$WHITE" "[${STAGE_STATE[i]}] ${STAGES[i]}"
+      frame_line "$WHITE" "       ${STAGE_NOTE[i]}"
+    done
+    frame_rule
+    frame_line "$GREEN" "DETECTED STORAGE"
+    while IFS= read -r line; do frame_line "$WHITE" "$line" hard; done <<<"$DISK_ROWS"
+    frame_rule
+    frame_line "$GREEN" "STATUS"
+    frame_line "$WHITE" "${STATUS_MESSAGE:-Preparing...}"
+    if [[ ${MENU_ACTIVE:-false} == true ]]; then
+      frame_line "$GREEN" " [ P ]  PROCEED          [ C ]  CANCEL"
+      frame_line "$WHITE" "Select with P or C."
+    fi
   fi
   printf '%s%s└%s┘%s\n' "$pad" "$RED" "$(repeat_char '─' "$((BOX_W - 2))")" "$RESET"
   printf '\033[J'
@@ -160,12 +179,47 @@ if $TTY_OK; then
     case "${choice,,}" in
       p)
         MENU_ACTIVE=false
-        STATUS_MESSAGE="Proceed selected. Installation setup is not connected yet."
-        set_stage 4 "WAIT" "Next checkpoint: choose the existing Linux partition."
+        mapfile -t PARTITIONS < <(lsblk -rpn -o NAME,SIZE,TYPE,FSTYPE 2>/dev/null | awk '$3 == "part" { printf "%s|%s|%s\\n", $1, $2, $4 }')
+        PAGE=partition
+        STATUS_MESSAGE="Select the partition number."
         render
-        printf '\n\033[?25h'
-        read -r -p "Press Enter to exit safely... " _ </dev/tty
-        exit 2
+        if (("${#PARTITIONS[@]}" == 0)); then
+          printf '\nNo partitions available. Press Enter to return...'
+          read -r _ </dev/tty
+          PAGE=welcome
+          MENU_ACTIVE=true
+          STATUS_MESSAGE="No partitions detected."
+          render
+          continue
+        fi
+        printf '\nPartition number (or C to cancel): '
+        IFS= read -r selection </dev/tty
+        if [[ ${selection,,} == c ]]; then
+          PAGE=welcome
+          MENU_ACTIVE=true
+          STATUS_MESSAGE="Returned to the welcome screen. No disks were changed."
+          render
+          continue
+        fi
+        if [[ $selection =~ ^[0-9]+$ ]] && (( selection >= 1 && selection <= ${#PARTITIONS[@]} )); then
+          IFS='|' read -r TARGET_PARTITION TARGET_SIZE TARGET_FS <<<"${PARTITIONS[selection-1]}"
+          PAGE=partition
+          STATUS_MESSAGE="Selected $TARGET_PARTITION ($TARGET_SIZE, ${TARGET_FS:-unknown}). No disks were changed."
+          render
+          printf '\n\033[?25h'
+          read -r -p "Partition selection saved for the next screen. Press Enter to exit safely... " _ </dev/tty
+          exit 2
+        fi
+        PAGE=partition
+        STATUS_MESSAGE="Invalid selection. No disks were changed."
+        render
+        printf '\nPress Enter to return to the welcome screen...'
+        read -r _ </dev/tty
+        PAGE=welcome
+        MENU_ACTIVE=true
+        STATUS_MESSAGE="Ready. No partitions mounted, formatted, or changed."
+        render
+        continue
         ;;
       c)
         MENU_ACTIVE=false
