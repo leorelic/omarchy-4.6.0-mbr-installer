@@ -340,7 +340,9 @@ prepare_partition_plan() {
   [[ -z $(find "$TARGET_MOUNT" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null) ]] ||
     die "$TARGET_MOUNT is not empty. Clear it before installing."
   [[ ! -e $ROOT_MAPPER ]] || die "$ROOT_MAPPER already exists. Close or inspect that mapping before installing."
-  if [[ $BOOTLOADER == "Limine" ]] && lsblk -nrpo FSTYPE "$TARGET_DISK" 2>/dev/null | grep -Eiq '^ntfs(3)?
+  if [[ $BOOTLOADER == "Limine" ]] && lsblk -nrpo FSTYPE "$TARGET_DISK" 2>/dev/null | grep -iq ntfs; then
+    die "An NTFS partition exists on this disk. To protect a possible Windows installation, choose GRUB or select another disk."
+  fi
 
   if findmnt -rn -S "$TARGET_PARTITION" >/dev/null 2>&1; then
     die "$TARGET_PARTITION is mounted. Unmount it before installing."
