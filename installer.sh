@@ -1571,7 +1571,6 @@ else
   exit 2
 fi
 
-\033[103m'
 DARK_BG=$'\033[100m'
 INSTALL_PROGRESS=0
 
