@@ -76,11 +76,17 @@ repeat_char() {
 # Content width is BOX_W - 4: borders plus one padding space on each side.
 # fold wraps long paths and status messages instead of letting them break the frame.
 frame_line() {
-  local color=$1 value=$2 part
+  local color=$1 value=$2 part wrap_mode=${3:-words}
   while IFS= read -r part; do
     printf '%s%s│%s %s%-*s%s %s│%s\n' \
       "$pad" "$RED" "$RESET" "$color" "$INNER_W" "$part" "$RESET" "$RED" "$RESET"
-  done < <(printf '%s\n' "$value" | fold -s -w "$INNER_W")
+  done < <(
+    if [[ $wrap_mode == hard ]]; then
+      printf '%s\n' "$value" | fold -w "$INNER_W"
+    else
+      printf '%s\n' "$value" | fold -s -w "$INNER_W"
+    fi
+  )
 }
 
 frame_rule() {
@@ -110,7 +116,7 @@ render() {
   done
   frame_rule
   frame_line "$GREEN" "DETECTED STORAGE"
-  while IFS= read -r line; do frame_line "$WHITE" "$line"; done <<<"$DISK_ROWS"
+  while IFS= read -r line; do frame_line "$WHITE" "$line" hard; done <<<"$DISK_ROWS"
   frame_rule
   frame_line "$GREEN" "STATUS"
   frame_line "$WHITE" "${STATUS_MESSAGE:-Preparing...}"
