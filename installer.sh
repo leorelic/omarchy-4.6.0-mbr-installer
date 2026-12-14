@@ -68,7 +68,7 @@ cleanup() {
   if [[ -n ${INSTALL_WORK_DIR:-} ]] && findmnt -rn -M "$INSTALL_WORK_DIR/iso" >/dev/null 2>&1; then umount "$INSTALL_WORK_DIR/iso" >/dev/null 2>&1 || true; fi
   if [[ -n ${LIVE_ROOT:-} ]] && findmnt -rn -M "$LIVE_ROOT" >/dev/null 2>&1; then umount "$LIVE_ROOT" >/dev/null 2>&1 || true; fi
   if [[ -n ${ISO_MOUNT:-} ]] && findmnt -rn -M "$ISO_MOUNT" >/dev/null 2>&1; then umount "$ISO_MOUNT" >/dev/null 2>&1 || true; fi
-  if [[ -n ${INSTALL_WORK_DIR:-} && ! findmnt -rn -M "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1 ]]; then
+  if [[ -n ${INSTALL_WORK_DIR:-} ]] && ! findmnt -rn -M "$INSTALL_WORK_DIR/btrfs-top" >/dev/null 2>&1; then
     rm -rf "$INSTALL_WORK_DIR"
   fi
   rm -rf /tmp/omarchy-mbr-installer
