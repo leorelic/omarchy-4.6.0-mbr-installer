@@ -119,8 +119,8 @@ read_secret_stars() {
     [[ -z $char ]] && break
     case "$char" in
       $'\177'|$'\b')
-        if (("\${#value}" > 0)); then
-          value=\${value%?}
+        if (("${#value}" > 0)); then
+          value=${value%?}
           printf '\b \b' >/dev/tty
         fi
         ;;
@@ -136,18 +136,18 @@ read_secret_stars() {
 
 # Omarchy 4.6.0 hostname convention: username + normalized DMI maker/model.
 generate_omarchy_hostname() {
-  local user=\${1:0:30} vendor="" model="" maker="" first=""
+  local user=${1:0:30} vendor="" model="" maker="" first=""
   local -a words=()
   if [[ -r /sys/class/dmi/id/sys_vendor ]]; then
     vendor=$(</sys/class/dmi/id/sys_vendor)
-    if [[ \${vendor,,} == lenovo ]]; then
+    if [[ ${vendor,,} == lenovo ]]; then
       model=$(cat /sys/class/dmi/id/product_version 2>/dev/null || true)
     else
       model=$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)
     fi
   fi
   local slugged
-  slugged=$(printf '%s' "\${vendor%% *}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')
+  slugged=$(printf '%s' "${vendor%% *}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')
   first=$slugged
   case "$first" in
     asustek) maker=asus ;;
@@ -155,12 +155,12 @@ generate_omarchy_hostname() {
     hewlett-packard) maker=hp ;;
     *) maker=$first ;;
   esac
-  model=$(sed -E 's/\\([^)]*\\)//g' <<<"$model" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/ /g')
+  model=$(sed -E 's/\([^)]*\)//g' <<<"$model" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/ /g')
   read -r -a words <<<"$model"
-  if [[ \${words[0]:-} == "$maker" || \${words[0]:-} == "$first" ]]; then
-    words=("\${words[@]:1}")
+  if [[ ${words[0]:-} == "$maker" || ${words[0]:-} == "$first" ]]; then
+    words=("${words[@]:1}")
   fi
-  model="\${words[0]:-}\${words[1]:-}"
+  model="${words[0]:-}${words[1]:-}"
   printf '%s %s%s\n' "$user" "$maker" "$model" |
     tr '[:upper:]' '[:lower:]' |
     sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' |
