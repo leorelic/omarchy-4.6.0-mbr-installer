@@ -336,8 +336,11 @@ prepare_partition_plan() {
     die "$TARGET_MOUNT is not empty. Clear it before installing."
   [[ ! -e $ROOT_MAPPER ]] || die "$ROOT_MAPPER already exists. Close or inspect that mapping before installing."
 
-  if [[ $BOOTLOADER == "Limine" ]] && lsblk -nrpo FSTYPE "$TARGET_DISK" 2>/dev/null | grep -iq ntfs; then
-    die "An NTFS partition exists on this disk. To protect a possible Windows installation, choose GRUB or select another disk."
+  if [[ $BOOTLOADER == "Limine" ]] && {
+    lsblk -nrpo FSTYPE "$TARGET_DISK" 2>/dev/null | grep -iq ntfs ||
+      lsblk -nrpo PARTTYPE "$TARGET_DISK" 2>/dev/null | grep -Eiq '0x0?7|0x42'
+  }; then
+    die "A Windows/NTFS-type partition exists on this disk. To protect it, choose GRUB or select another disk."
   fi
   if findmnt -rn -S "$TARGET_PARTITION" >/dev/null 2>&1; then
     die "$TARGET_PARTITION is mounted. Unmount it before installing."
@@ -762,7 +765,13 @@ if bootloader == "GRUB":
     disk_fstypes = subprocess.run(
         ["lsblk", "-nrpo", "FSTYPE", disk], capture_output=True, text=True, check=True
     ).stdout.lower().split()
-    ntfs_present = any(fs in ("ntfs", "ntfs3") for fs in disk_fstypes)
+    disk_parttypes = subprocess.run(
+        ["lsblk", "-nrpo", "PARTTYPE", disk], capture_output=True, text=True, check=True
+    ).stdout.lower().split()
+    windows_possible = (
+        any(fs in ("ntfs", "ntfs3") for fs in disk_fstypes)
+        or any(parttype in ("0x07", "0x7", "0x42") for parttype in disk_parttypes)
+    )
 
     try:
         if not (target / "usr/bin/grub-install").is_file() or not (target / "usr/bin/os-prober").is_file():
@@ -838,7 +847,7 @@ if bootloader == "GRUB":
         generated = grub_cfg.read_text()
         if "menuentry 'Omarchy 4.6.0'" not in generated or f"cryptdevice=UUID={luks_uuid}:omarchy_root" not in generated:
             raise RuntimeError("Generated GRUB configuration does not contain the encrypted Omarchy boot entry")
-        if ntfs_present and not re.search(r"menuentry .*Windows", generated, re.IGNORECASE):
+        if windows_possible and not re.search(r"menuentry .*Windows", generated, re.IGNORECASE):
             raise RuntimeError("NTFS exists but os-prober did not produce a Windows entry; refusing to replace the original MBR boot code")
 
         subprocess.run(
@@ -848,7 +857,7 @@ if bootloader == "GRUB":
         print("GRUB BIOS installation and encrypted Omarchy menu entry verified.")
     except Exception:
         try:
-            if ntfs_present:
+            if windows_possible:
                 subprocess.run(
                     ["dd", f"if={mbr_backup}", f"of={disk}", "bs=446", "count=1", "conv=notrunc", "status=none"],
                     check=True,
