@@ -11,6 +11,7 @@ IFS=$'\n\t'
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ISO="$SCRIPT_DIR/omarchy-4.6.0-x86.iso"
 INSTALLER_LOG="$SCRIPT_DIR/installer.log"
+OMARCHY_INSTALLER_LOG="$SCRIPT_DIR/installer-om.log"
 APP_NAME="OMARCHY 4.6.0  /  MBR INSTALLER"
 INSTALL_WORK_DIR="/run/omarchy-mbr-installer"
 
@@ -20,6 +21,11 @@ if ! : >>"$INSTALLER_LOG" 2>/dev/null; then
   printf 'ERROR: Cannot write installer log beside the installer: %s\n' "$INSTALLER_LOG" >&2
   exit 1
 fi
+if ! : >"$OMARCHY_INSTALLER_LOG" 2>/dev/null; then
+  printf 'ERROR: Cannot create the official Omarchy output log beside the installer: %s\n' "$OMARCHY_INSTALLER_LOG" >&2
+  exit 1
+fi
+printf '===== Official Omarchy 4.6.0 installer output: %s =====\n' "$(date --iso-8601=seconds 2>/dev/null || date)" >>"$OMARCHY_INSTALLER_LOG"
 exec 3>&1
 exec > >(tee -a "$INSTALLER_LOG" >&3) 2>&1
 printf '\n===== Omarchy 4.6.0 installer started: %s =====\n' "$(date --iso-8601=seconds 2>/dev/null || date)"
@@ -469,6 +475,10 @@ check_official_runtime() {
   [[ -r $LIVE_ROOT/usr/share/omarchy-iso/orchestrator/phases_impl.py ]] || die "Omarchy 4.6.0 installation engine is missing from the mounted Omarchy 4.6.0 live SquashFS."
   [[ -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs && -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs.sha256 ]] ||
     die "Omarchy's root image or its checksum is missing from the mounted ISO."
+  [[ -d $LIVE_ROOT/var/cache/omarchy/mirror/offline ]] ||
+    die "Omarchy's offline package mirror directory is missing from the mounted live SquashFS: $LIVE_ROOT/var/cache/omarchy/mirror/offline"
+  [[ -s $LIVE_ROOT/usr/share/omarchy-iso/offline-mirror.sha256 ]] ||
+    die "Omarchy's offline package-mirror checksum list is missing from the mounted live SquashFS."
 
   if [[ -r $LIVE_ROOT/usr/share/omarchy-iso/package-targets ]]; then
     # shellcheck disable=SC1091
@@ -1283,18 +1293,15 @@ run_official_install() {
   # The prepared target already lives at $TARGET_MOUNT, and both official
   # pre-mounted configuration paths are set to that exact location.
   : > "$INSTALL_LOG" || die "Could not reset the Omarchy installation log."
-  # Keep the outer full-screen interface clean; the Python installer writes
-  # all output to its dedicated log. Copy the tail back to the USB log on exit.
-  if python3 "$INSTALL_RUNNER" >>"$INSTALL_LOG" 2>&1; then
-    tail -n 30 "$INSTALL_LOG" >>"$INSTALLER_LOG" 2>/dev/null || true
+  # Keep the outer full-screen interface clean. Capture every byte of the
+  # official Python installer stdout/stderr in BOTH logs, not just a tail.
+  printf '\n===== Omarchy Python installer started: %s =====\n' "$(date --iso-8601=seconds 2>/dev/null || date)" >>"$OMARCHY_INSTALLER_LOG"
+  if python3 "$INSTALL_RUNNER" 2>&1 | tee -a "$INSTALL_LOG" "$OMARCHY_INSTALLER_LOG" >/dev/null; then
+    printf '===== Omarchy Python installer completed successfully =====\n' >>"$OMARCHY_INSTALLER_LOG"
   else
     local install_rc=$?
-    {
-      printf '\n===== Omarchy Python installer failed (exit %s); recent output =====\n' "$install_rc"
-      tail -n 40 "$INSTALL_LOG" 2>/dev/null || true
-      printf '===== End Omarchy installer output =====\n'
-    } >>"$INSTALLER_LOG"
-    die "Omarchy 4.6.0 Python installer failed in Arch Live (exit code $install_rc)." "$install_rc"
+    printf '===== Omarchy Python installer failed (exit %s) =====\n' "$install_rc" >>"$OMARCHY_INSTALLER_LOG"
+    die "Omarchy 4.6.0 Python installer failed in Arch Live (exit code $install_rc). Full output: $OMARCHY_INSTALLER_LOG" "$install_rc"
   fi
 }
 perform_installation() {
@@ -1464,7 +1471,8 @@ render() {
     else
       frame_line "$WHITE" "No recent output captured; consult the full log."
     fi
-    frame_line "$WHITE" "Full log: $INSTALLER_LOG"
+    frame_line "$WHITE" "Installer log: $INSTALLER_LOG"
+    frame_line "$WHITE" "Omarchy output: $OMARCHY_INSTALLER_LOG"
     frame_line "$WHITE" "Do not assume the target is bootable."
     frame_line "$WHITE" "Boot-code recovery depends on the selected bootloader; see the log."
   else
@@ -2021,6 +2029,10 @@ check_official_runtime() {
   [[ -r $LIVE_ROOT/usr/share/omarchy-iso/orchestrator/phases_impl.py ]] || die "Omarchy 4.6.0 installation engine is missing."
   [[ -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs && -s $ISO_MOUNT/arch/x86_64/omarchy-root.sfs.sha256 ]] ||
     die "Omarchy's root image or its checksum is missing from the mounted ISO."
+  [[ -d $LIVE_ROOT/var/cache/omarchy/mirror/offline ]] ||
+    die "Omarchy's offline package mirror directory is missing from the mounted live SquashFS: $LIVE_ROOT/var/cache/omarchy/mirror/offline"
+  [[ -s $LIVE_ROOT/usr/share/omarchy-iso/offline-mirror.sha256 ]] ||
+    die "Omarchy's offline package-mirror checksum list is missing from the mounted live SquashFS."
 
   if [[ -r $LIVE_ROOT/usr/share/omarchy-iso/package-targets ]]; then
     # shellcheck disable=SC1091
@@ -2816,18 +2828,15 @@ run_official_install() {
   # The prepared target already lives at $TARGET_MOUNT, and both official
   # pre-mounted configuration paths are set to that exact location.
   : > "$INSTALL_LOG" || die "Could not reset the Omarchy installation log."
-  # Keep the outer full-screen interface clean; the Python installer writes
-  # all output to its dedicated log. Copy the tail back to the USB log on exit.
-  if python3 "$INSTALL_RUNNER" >>"$INSTALL_LOG" 2>&1; then
-    tail -n 30 "$INSTALL_LOG" >>"$INSTALLER_LOG" 2>/dev/null || true
+  # Keep the outer full-screen interface clean. Capture every byte of the
+  # official Python installer stdout/stderr in BOTH logs, not just a tail.
+  printf '\n===== Omarchy Python installer started: %s =====\n' "$(date --iso-8601=seconds 2>/dev/null || date)" >>"$OMARCHY_INSTALLER_LOG"
+  if python3 "$INSTALL_RUNNER" 2>&1 | tee -a "$INSTALL_LOG" "$OMARCHY_INSTALLER_LOG" >/dev/null; then
+    printf '===== Omarchy Python installer completed successfully =====\n' >>"$OMARCHY_INSTALLER_LOG"
   else
     local install_rc=$?
-    {
-      printf '\n===== Omarchy Python installer failed (exit %s); recent output =====\n' "$install_rc"
-      tail -n 40 "$INSTALL_LOG" 2>/dev/null || true
-      printf '===== End Omarchy installer output =====\n'
-    } >>"$INSTALLER_LOG"
-    die "Omarchy 4.6.0 Python installer failed in Arch Live (exit code $install_rc)." "$install_rc"
+    printf '===== Omarchy Python installer failed (exit %s) =====\n' "$install_rc" >>"$OMARCHY_INSTALLER_LOG"
+    die "Omarchy 4.6.0 Python installer failed in Arch Live (exit code $install_rc). Full output: $OMARCHY_INSTALLER_LOG" "$install_rc"
   fi
 }
 perform_installation() {
@@ -2997,7 +3006,8 @@ render() {
     else
       frame_line "$WHITE" "No recent output captured; consult the full log."
     fi
-    frame_line "$WHITE" "Full log: $INSTALLER_LOG"
+    frame_line "$WHITE" "Installer log: $INSTALLER_LOG"
+    frame_line "$WHITE" "Omarchy output: $OMARCHY_INSTALLER_LOG"
     frame_line "$WHITE" "Do not assume the target is bootable."
     frame_line "$WHITE" "Boot-code recovery depends on the selected bootloader; see the log."
   else
@@ -3046,9 +3056,12 @@ if [[ $BOOT_MODE != "Legacy BIOS" ]]; then
   exit 1
 fi
 set_stage 2 " OK " "Legacy BIOS detected."
-set_stage 3 " OK " "Block devices listed. No disk has been modified."
-set_stage 4 "WAIT" "Select a target partition and bootloader to run preflight checks."
-STATUS_MESSAGE="Ready. No partitions mounted, formatted, or changed."
+STATUS_MESSAGE="Checking mounted ISO and all Omarchy runtime assets..."
+render
+check_official_runtime
+set_stage 3 " OK " "ISO, live SquashFS, installer engine, helpers, offline mirror and host dependencies verified."
+set_stage 4 "WAIT" "Select a target partition; disk-specific safety checks run before installation."
+STATUS_MESSAGE="Preflight passed. ISO and live runtime are mounted read-only; no target disk was changed."
 MENU_ACTIVE=true
 render
 
