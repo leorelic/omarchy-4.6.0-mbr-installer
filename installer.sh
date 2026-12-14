@@ -572,7 +572,7 @@ prepare_partition_plan() {
     ROOT_END=$TARGET_END
     REUSE_BOOT_PARTITION=true
     BOOT_PART_KIND=$([[ $existing_boot -ge 5 ]] && printf logical || printf primary)
-    printf 'Detected matching existing /boot partition %s; it will be reused and reformatted.\\n' "$BOOT_PARTITION"
+    printf 'Detected matching existing /boot partition %s; it will be reused and reformatted.\n' "$BOOT_PARTITION"
   fi
 
   first_partition_start=$(awk -F: '$1 ~ /^[0-9]+$/ {a=$2; sub(/s$/, "", a); if (min == "" || a < min) min=a} END {print min+0}' <<<"$table")
@@ -647,13 +647,11 @@ prepare_partition_plan() {
   [[ ${REUSE_BOOT_PARTITION:-false} == true || -n $BOOT_PART_NUM ]] || die "Could not reserve an MBR partition-table entry for /boot."
   fi
   if [[ ${REUSE_BOOT_PARTITION:-false} != true ]]; then
-  if [[ $TARGET_DISK =~ [0-9]$ ]]; then
-    BOOT_PARTITION="${TARGET_DISK}p${BOOT_PART_NUM}"
-  else
-    BOOT_PARTITION="${TARGET_DISK}${BOOT_PART_NUM}"
-  fi
-  if [[ ${REUSE_BOOT_PARTITION:-false} != true ]]; then
-    if [[ $TARGET_DISK =~ [0-9]$ ]]; then BOOT_PARTITION="${TARGET_DISK}p${BOOT_PART_NUM}"; else BOOT_PARTITION="${TARGET_DISK}${BOOT_PART_NUM}"; fi
+    if [[ $TARGET_DISK =~ [0-9]$ ]]; then
+      BOOT_PARTITION="${TARGET_DISK}p${BOOT_PART_NUM}"
+    else
+      BOOT_PARTITION="${TARGET_DISK}${BOOT_PART_NUM}"
+    fi
   fi
   ROOT_SIZE_LABEL=$(awk -v b="$root_bytes" 'BEGIN {printf "%.1f GiB", b/1024/1024/1024}')
 }
@@ -695,7 +693,7 @@ create_partition_layout() {
   if [[ ${REUSE_BOOT_PARTITION:-false} == true ]]; then
     set_install_progress 16 "Verified existing /boot partition; preserving partition boundaries..."
     [[ -b $TARGET_PARTITION && -b $BOOT_PARTITION ]] || die "The selected root or detected /boot device node is missing."
-    printf 'Reusing existing /boot %s; no partition-table changes will be made.\\n' "$BOOT_PARTITION" | tee -a "$INSTALL_LOG" "$INSTALLER_LOG"
+    printf 'Reusing existing /boot %s; no partition-table changes will be made.\n' "$BOOT_PARTITION" | tee -a "$INSTALL_LOG" "$INSTALLER_LOG"
     return 0
   fi
   set_install_progress 12 "Preparing a complete MBR partition-table update..."
@@ -2109,7 +2107,7 @@ prepare_partition_plan() {
     ROOT_END=$TARGET_END
     REUSE_BOOT_PARTITION=true
     BOOT_PART_KIND=$([[ $existing_boot -ge 5 ]] && printf logical || printf primary)
-    printf 'Detected matching existing /boot partition %s; it will be reused and reformatted.\\n' "$BOOT_PARTITION"
+    printf 'Detected matching existing /boot partition %s; it will be reused and reformatted.\n' "$BOOT_PARTITION"
   fi
 
   first_partition_start=$(awk -F: '$1 ~ /^[0-9]+$/ {a=$2; sub(/s$/, "", a); if (min == "" || a < min) min=a} END {print min+0}' <<<"$table")
@@ -2184,13 +2182,11 @@ prepare_partition_plan() {
   [[ ${REUSE_BOOT_PARTITION:-false} == true || -n $BOOT_PART_NUM ]] || die "Could not reserve an MBR partition-table entry for /boot."
   fi
   if [[ ${REUSE_BOOT_PARTITION:-false} != true ]]; then
-  if [[ $TARGET_DISK =~ [0-9]$ ]]; then
-    BOOT_PARTITION="${TARGET_DISK}p${BOOT_PART_NUM}"
-  else
-    BOOT_PARTITION="${TARGET_DISK}${BOOT_PART_NUM}"
-  fi
-  if [[ ${REUSE_BOOT_PARTITION:-false} != true ]]; then
-    if [[ $TARGET_DISK =~ [0-9]$ ]]; then BOOT_PARTITION="${TARGET_DISK}p${BOOT_PART_NUM}"; else BOOT_PARTITION="${TARGET_DISK}${BOOT_PART_NUM}"; fi
+    if [[ $TARGET_DISK =~ [0-9]$ ]]; then
+      BOOT_PARTITION="${TARGET_DISK}p${BOOT_PART_NUM}"
+    else
+      BOOT_PARTITION="${TARGET_DISK}${BOOT_PART_NUM}"
+    fi
   fi
   ROOT_SIZE_LABEL=$(awk -v b="$root_bytes" 'BEGIN {printf "%.1f GiB", b/1024/1024/1024}')
 }
@@ -2232,7 +2228,7 @@ create_partition_layout() {
   if [[ ${REUSE_BOOT_PARTITION:-false} == true ]]; then
     set_install_progress 16 "Verified existing /boot partition; preserving partition boundaries..."
     [[ -b $TARGET_PARTITION && -b $BOOT_PARTITION ]] || die "The selected root or detected /boot device node is missing."
-    printf 'Reusing existing /boot %s; no partition-table changes will be made.\\n' "$BOOT_PARTITION" | tee -a "$INSTALL_LOG" "$INSTALLER_LOG"
+    printf 'Reusing existing /boot %s; no partition-table changes will be made.\n' "$BOOT_PARTITION" | tee -a "$INSTALL_LOG" "$INSTALLER_LOG"
     return 0
   fi
   set_install_progress 12 "Preparing a complete MBR partition-table update..."
