@@ -1441,7 +1441,11 @@ render() {
     frame_line "$WHITE" "${STATUS_MESSAGE:-Preparing installation...}"
     frame_rule
     frame_line "$WHITE" "Target: ${TARGET_PARTITION:-unset}"
-    frame_line "$WHITE" "${REUSE_BOOT_PARTITION:-false}" >/dev/null
+    if [[ ${REUSE_BOOT_PARTITION:-false} == true ]]; then
+      frame_line "$WHITE" "Reusing /boot: ${BOOT_PARTITION} (${BOOT_FS}, ${BOOT_SIZE_LABEL})"
+    else
+      frame_line "$WHITE" "New /boot: ${BOOT_PARTITION:-pending} (${BOOT_FS:-unset}, ${BOOT_SIZE_LABEL})"
+    fi
     frame_line "$WHITE" "Root: LUKS2 containing Btrfs"
     frame_line "$WHITE" "Installer log: $INSTALLER_LOG"
   elif [[ ${PAGE:-welcome} == reboot ]]; then
@@ -2977,7 +2981,11 @@ render() {
     frame_line "$WHITE" "${STATUS_MESSAGE:-Preparing installation...}"
     frame_rule
     frame_line "$WHITE" "Target: ${TARGET_PARTITION:-unset}"
-    frame_line "$WHITE" "${REUSE_BOOT_PARTITION:-false}" >/dev/null
+    if [[ ${REUSE_BOOT_PARTITION:-false} == true ]]; then
+      frame_line "$WHITE" "Reusing /boot: ${BOOT_PARTITION} (${BOOT_FS}, ${BOOT_SIZE_LABEL})"
+    else
+      frame_line "$WHITE" "New /boot: ${BOOT_PARTITION:-pending} (${BOOT_FS:-unset}, ${BOOT_SIZE_LABEL})"
+    fi
     frame_line "$WHITE" "Root: LUKS2 containing Btrfs"
     frame_line "$WHITE" "Installer log: $INSTALLER_LOG"
   elif [[ ${PAGE:-welcome} == reboot ]]; then
