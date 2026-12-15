@@ -25,4 +25,5 @@ From there it will automatically locate the ISO next to the script (has to be na
 
 # Credits
 OpenAI/ChatGPT/Codex for doing all the heavy lifting for this script.
+
 Omarchy Linux Team. This wouldn't be possible without their work.
